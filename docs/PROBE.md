@@ -26,7 +26,9 @@ Create a share named `pbs-probe`: array only (no cache), minimum free space 2 Gi
 
 All three lines should say `works`.
 
-## 3. Crash rounds: at least 20
+## 3. Crash round
+
+One round is the minimum. More rounds, at different times, can find rarer failures.
 
 On the second machine, start this once and leave it running:
 
@@ -34,7 +36,7 @@ On the second machine, start this once and leave it running:
 ./pbs-s3d probe collect --listen 0.0.0.0:9555 --log probe.log
 ```
 
-Then repeat:
+Then, for each round:
 
 1. On Unraid: `/tmp/pbs-s3d probe write --dir /mnt/user/pbs-probe --collector SECOND_MACHINE:9555`
 2. After 20 to 60 seconds, varying the time, on the Proxmox host: `qm stop UNRAID_VMID`

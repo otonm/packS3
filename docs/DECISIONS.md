@@ -24,3 +24,9 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **What:** one `RwLock` for the whole index instead of one per datastore.
 - **Why:** there is one writer, and a listing page holds the lock for at most 1001 entries.
 - **Invariant:** none.
+
+## 2026-12-22: the probe gate is one crash round
+- **What:** one `qm stop` round instead of at least 20. Result on the owner's Unraid: 899 acknowledged records of 1 MiB, 0 missing or damaged; directory sync, locks and reading deleted files work.
+- **Why:** the owner's decision; each round is a hard stop of a server in use. A share that ignores syncs would very likely lose the last seconds of data in a single round.
+- **Risk:** a rare failure that depends on timing could go unseen. Keep other backups until PBS has verified backups on this store for a while.
+- **Invariant:** none, but all of them rely on working syncs.
