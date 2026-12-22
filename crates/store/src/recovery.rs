@@ -258,7 +258,8 @@ impl<V: Vfs> Engine<V> {
                 newest.insert(key, found);
             }
         }
-        if newest.is_empty() && plan.dead.is_empty() {
+        // Every record found is in `dead`, because its old copy is given up in any case.
+        if plan.dead.is_empty() {
             return Ok(());
         }
         if self.shared.is_read_only() {

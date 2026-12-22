@@ -1,6 +1,8 @@
 name: nightly
 # The long versions of the crash tests every night, and on Saturdays mutation testing of the code
 # that must not lose data. Mutation testing takes about three hours of runner time in total.
+# Mutants must not be built in the shared target directory (hence `-u`): normal builds would then
+# pick up the broken code.
 on:
   schedule:
     - cron: "41 2 * * *"
@@ -34,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: >
-          ./dev env MODEL_CASES=100 PROPTEST_MAX_SHRINK_ITERS=0
+          ./dev env -u CARGO_TARGET_DIR MODEL_CASES=100 PROPTEST_MAX_SHRINK_ITERS=0
           cargo mutants -p store --test-tool nextest --shard ${{ matrix.shard }}/8 --output /src
           -f crates/store/src/format.rs -f crates/store/src/deletelog.rs -f crates/store/src/scan.rs
           -f crates/store/src/segment.rs -f crates/store/src/commit.rs -f crates/store/src/recovery.rs

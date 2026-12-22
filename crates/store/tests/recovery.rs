@@ -246,3 +246,75 @@ fn restarting_without_changes_does_not_grow_the_store() {
     assert_eq!(fs.names("segments").len(), 3);
     assert_eq!(fs.names("deletes").len(), 1);
 }
+
+#[test]
+fn scanned_segments_get_a_footer() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    for i in 0..5 {
+        put_new(&mut engine, &chunk(i), &[i; 9000]);
+    }
+    let fs = fs.process_crash();
+    let first = "segments/0000000001.seg";
+    let len = |fs: &SimFs| fs.open_read(Path::new(first)).unwrap().len().unwrap();
+    let before = len(&fs);
+    // Not while the store cannot be written.
+    let full = fs.process_crash();
+    full.fail_always(OpKind::Create, ENOSPC);
+    drop(open(&full));
+    assert_eq!(len(&full), before);
+    drop(open(&fs));
+    assert_eq!(len(&fs), before + 8192);
+    // The next start finds everything without scanning, and changes nothing.
+    let engine = open(&fs);
+    assert_eq!(len(&fs), before + 8192);
+    assert_eq!(engine.reader().object_count(), 5);
+}
+
+#[test]
+fn segments_from_earlier_runs_are_removed_once_they_are_dead() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), b"x");
+    engine.close();
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(2), b"y");
+    assert_eq!(fs.names("segments").len(), 2);
+    delete(&mut engine, &chunk(1));
+    assert_eq!(fs.names("segments"), ["0000000002.seg"]);
+}
+
+#[test]
+fn the_log_is_rotated_even_if_it_never_has_exactly_the_limit() {
+    let fs = new_store(1);
+    let limit = Options {
+        log_bytes: 10_000,
+        ..options()
+    };
+    let mut engine = Engine::open(fs.clone(), limit).unwrap();
+    for i in 0..20 {
+        put(&mut engine, &key("a"), &[i]);
+    }
+    let log = format!("deletes/{}", fs.names("deletes")[0]);
+    let len = fs.open_read(Path::new(&log)).unwrap().len().unwrap();
+    assert!(len <= 4 * 4096, "{len}");
+}
+
+#[test]
+fn modification_time_is_now_and_survives_a_rewrite() {
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    let before = now();
+    put(&mut engine, &key("a"), b"x");
+    let mtime = engine.reader().head(&key("a")).unwrap().mtime;
+    assert!((before..=now()).contains(&u64::from(mtime)));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let engine = open(&fs.process_crash());
+    assert_eq!(engine.reader().head(&key("a")).unwrap().mtime, mtime);
+}

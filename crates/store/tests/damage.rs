@@ -13,7 +13,7 @@ use common::{
     Done, EIO, chunk, delete, get, key, new_store, open, options, put, put_new, try_open,
 };
 use std::path::Path;
-use store::{Engine, OpenError, Options, StoreError, Vfs};
+use store::{Engine, Op, OpenError, Options, PutMode, RealFs, StoreError, Vfs};
 use testkit::{OpKind, SimFs};
 
 const FIRST: &str = "segments/0000000001.seg";
@@ -186,4 +186,50 @@ fn unusual_keys_survive_a_restart() {
     for (key, body) in keys.iter().zip(1..) {
         assert_eq!(get(&engine, key).unwrap(), [body]);
     }
+}
+
+#[test]
+fn identity_problems_are_told_apart() {
+    let fs = new_store(1);
+    fs.break_sector("STORE", 0);
+    assert!(matches!(try_open(&fs), Err(OpenError::Io { .. })));
+    let fs = new_store(1);
+    fs.fail_nth(OpKind::Open, 1, EIO);
+    assert!(matches!(try_open(&fs), Err(OpenError::Io { .. })));
+    let fs = SimFs::new(&["", "segments", "deletes"], 1);
+    fs.create_new(Path::new("STORE")).unwrap();
+    assert!(matches!(try_open(&fs), Err(OpenError::DamagedIdentity)));
+}
+
+#[test]
+fn i8_refuses_a_segment_that_belongs_elsewhere() {
+    let store = |uuid| {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["segments", "deletes"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let fs = RealFs::new(dir.path());
+        store::create_store(&fs, uuid, 1).unwrap();
+        let mut engine = Engine::open(fs, options()).unwrap();
+        for n in 1..=2 {
+            engine.apply_batch(vec![Op::Put {
+                key: chunk(n),
+                body: vec![n; 50_000].into(),
+                mode: PutMode::Replace,
+                reply: Box::new(|result| assert!(result.is_ok())),
+            }]);
+        }
+        engine.close();
+        dir
+    };
+    let path = |dir: &tempfile::TempDir, n| dir.path().join(format!("segments/000000000{n}.seg"));
+    let reopen = |dir: &tempfile::TempDir| Engine::open(RealFs::new(dir.path()), options()).err();
+    // The right store, the wrong number.
+    let dir = store([1; 16]);
+    std::fs::copy(path(&dir, 1), path(&dir, 2)).unwrap();
+    assert!(matches!(reopen(&dir), Some(OpenError::DamagedSegment(2))));
+    // The right number, the wrong store.
+    let (dir, other) = (store([1; 16]), store([2; 16]));
+    std::fs::copy(path(&other, 1), path(&dir, 1)).unwrap();
+    assert!(matches!(reopen(&dir), Some(OpenError::DamagedSegment(1))));
 }

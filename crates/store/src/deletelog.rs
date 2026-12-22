@@ -247,5 +247,6 @@ mod tests {
             LogBlock::decode(&b.try_into().unwrap()).is_some()
         });
         assert_eq!(LogBlock::decode(&[0; BLOCK]), None);
+        assert_eq!(LogBlock::decode(&block(255).encode()), None);
     }
 }

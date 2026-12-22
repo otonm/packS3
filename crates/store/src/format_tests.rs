@@ -153,6 +153,19 @@ fn record_is_only_valid_in_its_own_place() {
 }
 
 #[test]
+fn limits_are_enforced_when_decoding() {
+    let mut r = record("ds/x", 4096, b"");
+    r.payload_len = MAX_PAYLOAD;
+    assert!(Record::decode_head(&r.encode_head(seed(), 1), seed(), 4096).is_some());
+    r.payload_len += 1;
+    assert!(Record::decode_head(&r.encode_head(seed(), 1), seed(), 4096).is_none());
+    let too_many = header(Kind::Compacted {
+        sources: (1..=255).collect(),
+    });
+    assert_eq!(SegmentHeader::decode(&too_many.encode()), None);
+}
+
+#[test]
 fn aligns_up() {
     assert_eq!([0, 1, 8, 9].map(|n| align(n, 8)), [0, 8, 8, 16]);
 }

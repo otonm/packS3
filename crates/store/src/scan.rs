@@ -194,6 +194,7 @@ mod tests {
     use super::*;
     use crate::format::tests::{record, seed};
     use crate::format::{BLOCK, align};
+    use crate::key::ObjectKey;
     use crate::realfs::RealFs;
     use crate::vfs::Vfs;
     use std::path::Path;
@@ -318,6 +319,40 @@ mod tests {
                 torn_tail: true
             }
         );
+    }
+
+    #[test]
+    fn position_of_a_hole_tells_whether_it_was_synced() {
+        let report = |all: Vec<Found>, damaged_areas, torn_tail| ScanReport {
+            records: all,
+            damaged_areas,
+            unreadable_blocks: 0,
+            torn_tail,
+        };
+        // Inside the final batch, which may never have been synced.
+        let (mut bytes, mut all) = image(&[&[b"a"], &[b"b", b"c", b"d"]]);
+        bytes[start(&all[2])] ^= 1;
+        all.remove(2);
+        assert_eq!(scan(&bytes), report(all, 0, true));
+        // At the end of the batch before it, which was synced.
+        let (mut bytes, mut all) = image(&[&[b"a", b"b"], &[b"c"]]);
+        bytes[start(&all[1])] ^= 1;
+        all.remove(1);
+        assert_eq!(scan(&bytes), report(all, 1, false));
+    }
+
+    #[test]
+    fn finds_the_longest_key_and_a_record_that_ends_with_the_file() {
+        let key = ObjectKey::new(&"b".repeat(63), &"k".repeat(1024)).unwrap();
+        let mut r = record("x", 4096, b"end");
+        r.key = key;
+        let head = r.encode_head(seed(), 1);
+        let bytes = [&[0; BLOCK], &*head, b"end"].concat();
+        let found = scan(&bytes);
+        assert_eq!(found.records.len(), 1);
+        assert_eq!(found.records[0].record, r);
+        // One byte less, and the record is incomplete.
+        assert_eq!(scan(&bytes[..bytes.len() - 1]).records, []);
     }
 
     #[test]
