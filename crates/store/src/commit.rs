@@ -552,6 +552,13 @@ impl<V: Vfs> Engine<V> {
         })
     }
 
+    /// Ends the segment in use. The next write starts a new one.
+    pub(crate) fn seal_active(&mut self) {
+        if let Some(active) = self.active.take() {
+            self.seal(&active);
+        }
+    }
+
     /// Adds a footer, so that the next start does not have to scan. Optional: failure is harmless.
     fn seal(&mut self, active: &Active<V::File>) {
         let sealed = segment::seal(
@@ -727,9 +734,7 @@ impl<V: Vfs> Engine<V> {
 
     /// Seals the segment in use and releases the store.
     pub fn close(mut self) {
-        if let Some(active) = self.active.take() {
-            self.seal(&active);
-        }
+        self.seal_active();
     }
 }
 

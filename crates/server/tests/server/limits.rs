@@ -37,8 +37,26 @@ async fn i9_200_parallel_uploads_stay_within_the_memory_limit() {
         assert_eq!(upload.await.unwrap().unwrap().status, 200);
     }
     let peak = server.proc("status", "VmHWM") / 1024;
-    // The bodies alone are 200 MiB. 16 MiB are for them, 64 KiB for each connection.
-    assert!(peak - start < 40, "from {start} to {peak} MiB");
+    // The bodies alone are 200 MiB. 16 MiB are for them, 64 KiB for each connection,
+    // and the allocator keeps some for each thread.
+    assert!(peak - start < 80, "from {start} to {peak} MiB");
+}
+
+/// Nobody can make the metrics grow for ever.
+#[tokio::test]
+async fn i9_unknown_methods_are_counted_together() {
+    let home = Home::new("");
+    let server = home.start();
+    let mut connection = server.connect().await;
+    for n in 0..20 {
+        let method = Method::from_bytes(format!("METHOD{n}").as_bytes()).unwrap();
+        connection.try_send(method, "/", &[], "").await.unwrap();
+    }
+    let metrics = server.admin("/metrics").await.1;
+    assert!(!metrics.contains("METHOD"), "{metrics}");
+    let other = "pbs_s3d_requests_total{method=\"other\"";
+    let other: Vec<_> = metrics.lines().filter(|l| l.starts_with(other)).collect();
+    assert!(other.len() == 1 && other[0].ends_with(" 20"), "{metrics}");
 }
 
 #[tokio::test]

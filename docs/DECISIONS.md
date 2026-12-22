@@ -85,3 +85,18 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **What:** hyper's default of about 400 KiB is lowered.
 - **Why:** these buffers come on top of `upload_memory`. A test with 200 uploads grew by 81 MiB with a limit of 16 MiB. Now it grows by about 20 MiB.
 - **Invariant:** I9.
+
+## 2026-12-22: compaction ends the segment in use
+- **What:** the segment in use is sealed before an output is created. This costs one more small segment, which the next run merges.
+- **Why:** newer data then always has a higher segment number than the output. Before, a damaged entry in the delete log could bring back an older version of a replaced object after a compaction.
+- **Invariant:** I6, and the rule that the highest position wins.
+
+## 2026-12-22: `fsck` tells damage from unfinished writes
+- **What:** an invalid end of the delete log or of a segment is listed, but does not count as a problem.
+- **Why:** it looks the same after a normal crash. Damage anywhere else is certain and gives exit code 1.
+- **Invariant:** I7.
+
+## 2026-12-22: memory kept by the allocator
+- **What:** `mimalloc` stays for now, as planned. In a test with 200 uploads and 4 threads it kept up to 50 MiB, the system's allocator 14 MiB.
+- **Why:** the amount is limited by the number of threads. The performance test decides, because it shows the speed too.
+- **Invariant:** I9.

@@ -637,6 +637,28 @@ async fn i9_more_uploads_than_the_queue_holds_wait() {
     }
 }
 
+/// What a client that gave up has queued still takes a place.
+#[tokio::test(flavor = "multi_thread")]
+async fn i9_cancelled_uploads_do_not_overfill_the_queue() {
+    let s = Arc::new(Server::new());
+    let hold = s.fs.hold_syncs();
+    let upload = |n| {
+        let s = Arc::clone(&s);
+        tokio::spawn(async move { s.put_new(&chunk(n), "data").await.status })
+    };
+    let cancelled: Vec<_> = (0..256).map(upload).collect();
+    pause().await;
+    for upload in cancelled {
+        upload.abort();
+    }
+    let uploads: Vec<_> = (1000..1300).map(upload).collect();
+    pause().await;
+    drop(hold);
+    for upload in uploads {
+        assert_eq!(upload.await.unwrap(), 200);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn i9_uploads_wait_for_memory() {
     let s = Server::with_memory(10, 10);

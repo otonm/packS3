@@ -77,6 +77,10 @@ pub(crate) struct Loaded {
     pub(crate) incomplete: bool,
     /// Incomplete, or without the footer it once had.
     pub(crate) damaged: bool,
+    /// Whether the segment ends with something invalid. Normal after a crash.
+    pub(crate) cut_off: bool,
+    /// Incomplete records of the final batch.
+    pub(crate) dropped: Vec<Record>,
     /// Last batch number, if the segment has no usable footer.
     pub(crate) unsealed: Option<u32>,
 }
@@ -148,6 +152,7 @@ pub(crate) fn load(
         size,
         incomplete,
         damaged,
+        cut_off: report.torn_tail,
         unsealed: Some(last_batch),
         ..Loaded::default()
     };
@@ -159,6 +164,7 @@ pub(crate) fn load(
         } else {
             let key = found.record.key.key();
             tracing::warn!(segment = id, key, "dropped an incomplete record");
+            loaded.dropped.push(found.record);
         }
     }
     Ok(Some(loaded))

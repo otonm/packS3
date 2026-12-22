@@ -22,12 +22,21 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Counts replies by method and status.
 #[derive(Default)]
-pub(crate) struct Requests(Mutex<BTreeMap<(String, u16), u64>>);
+pub(crate) struct Requests(Mutex<BTreeMap<(&'static str, u16), u64>>);
 
 impl Requests {
     pub(crate) fn count(&self, method: &Method, status: StatusCode) {
+        // Anybody can invent methods.
+        let method = match method.as_str() {
+            "GET" => "GET",
+            "HEAD" => "HEAD",
+            "PUT" => "PUT",
+            "POST" => "POST",
+            "DELETE" => "DELETE",
+            _ => "other",
+        };
         let mut counts = self.0.lock();
-        let count = counts.entry((method.to_string(), status.as_u16()));
+        let count = counts.entry((method, status.as_u16()));
         let count = count.or_default();
         *count = count.saturating_add(1);
     }

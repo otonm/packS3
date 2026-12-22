@@ -49,9 +49,10 @@ impl<V: Vfs> Api<V> {
     /// Queues a change and waits until it is durable.
     async fn commit<T: Send + 'static>(&self, op: impl FnOnce(Reply<T>) -> Op) -> S3Result<T> {
         // One slot per place in the queue, so that `submit` never finds it full.
-        let _slot = self.queue.reserve(1).await?;
+        let slot = self.queue.reserve(1).await?;
         let (sender, receiver) = oneshot::channel();
         let reply = move |result| {
+            drop(slot);
             // Nobody listens if the client has gone. The change is made anyway.
             let _ = sender.send(result);
         };

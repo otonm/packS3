@@ -159,6 +159,10 @@ pub(crate) struct LogState {
     pub(crate) retired: BTreeSet<u64>,
     pub(crate) floor: u64,
     pub(crate) sequence: u64,
+    /// Number of damaged areas. Their entries are lost.
+    pub(crate) damaged: u32,
+    /// Whether a generation ends with something invalid. Normal after a crash.
+    pub(crate) cut_off: bool,
 }
 
 impl LogState {
@@ -175,6 +179,7 @@ impl LogState {
                 continue;
             };
             if std::mem::take(&mut invalid) {
+                self.damaged = self.damaged.saturating_add(1);
                 tracing::error!(generation, offset, "part of the delete log is damaged");
             }
             self.floor = self.floor.max(block.floor);
@@ -189,6 +194,10 @@ impl LogState {
                     }
                 }
             }
+        }
+        if invalid {
+            self.cut_off = true;
+            tracing::warn!(generation, "the end of the delete log is incomplete");
         }
         Ok(())
     }

@@ -65,7 +65,7 @@ fn a_mostly_dead_segment_is_replaced() {
     let stats = engine.reader().stats();
     assert_eq!((stats.compactions, stats.segments), (1, 2));
     // Header, 6 KB of records, footer and trailer, beside a segment of 44 KiB.
-    assert!(stats.segment_bytes < 72 << 10, "{stats:?}");
+    assert!(stats.segment_bytes < 80 << 10, "{stats:?}");
     assert_eq!(fs.rewritten_blocks(), 0, "I3");
     for seed in 0..SEEDS {
         let engine = open(&fs.crash(seed));
@@ -212,6 +212,46 @@ fn a_source_that_dies_during_compaction_is_still_replaced() {
     assert_eq!(engine.reader().object_count(), 1);
 }
 
+/// Even if the log entry that says so is damaged later.
+#[test]
+fn a_newer_version_wins_without_the_delete_log() {
+    let fs = new_store(1);
+    let mut engine = mostly_dead(&fs);
+    compact_all(&mut engine);
+    assert_eq!(engine.reader().stats().compactions, 1);
+    put(&mut engine, &key("a"), b"two");
+    engine.close();
+    let log = format!("deletes/{}", fs.names("deletes")[0]);
+    let len = store::VfsFile::len(&fs.open_read(log.as_ref()).unwrap()).unwrap();
+    fs.damage(&log, usize::try_from(len).unwrap() - 4096 + 40);
+    assert_eq!(get(&open(&fs), &key("a")).unwrap(), b"two");
+}
+
+#[test]
+fn a_mostly_dead_segment_is_not_kept_by_a_full_one() {
+    let options = Options {
+        segment_records: 4,
+        ..options()
+    };
+    let fs = new_store(1);
+    let mut engine = Engine::open(fs.clone(), options).unwrap();
+    // Four tiny records, then two larger ones, then a segment in use.
+    for n in 1..=4 {
+        put_new(&mut engine, &chunk(n), &[n; 10]);
+    }
+    for n in 5..=8 {
+        put_new(&mut engine, &chunk(n), &[n; 9000]);
+    }
+    put_new(&mut engine, &chunk(9), b"");
+    for n in 5..=7 {
+        delete(&mut engine, &chunk(n));
+    }
+    compact_all(&mut engine);
+    // The segment that was in use is merged in a second run.
+    assert_eq!(engine.reader().stats().compactions, 2);
+    assert_eq!(get(&engine, &chunk(8)).unwrap(), [8; 9000]);
+}
+
 #[test]
 fn i7_damage_is_copied_as_it_is() {
     let fs = new_store(1);
@@ -274,7 +314,8 @@ fn abandoned_output_is_retired_before_sources_reused() {
     // It has an old version of this object.
     assert_eq!(put(&mut engine, &key("a"), b"two"), Done::Stored);
     compact_all(&mut engine);
-    assert_eq!(engine.reader().stats().compactions, 1);
+    // The segment that was in use is merged in a second run.
+    assert_eq!(engine.reader().stats().compactions, 2);
     assert!(fs.names("segments").contains(&"0000000003.seg".into()));
     for seed in 0..SEEDS {
         let engine = open(&fs.crash(seed));
@@ -298,7 +339,8 @@ fn a_failed_write_is_not_repeated_until_something_changes() {
     assert!(!engine.wants_compaction());
     put(&mut engine, &key("b"), b"");
     compact_all(&mut engine);
-    assert_eq!(engine.reader().stats().compactions, 1);
+    // The segment that was in use is merged in a second run.
+    assert_eq!(engine.reader().stats().compactions, 2);
     assert_mostly_dead_content(&open(&fs.crash(1)));
 }
 

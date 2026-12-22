@@ -10,7 +10,7 @@
 mod common;
 
 use common::{EIO, chunk, delete, key, new_store, open, put, put_new};
-use store::{OpenError, Vfs, VfsFile, fsck};
+use store::{Finding, OpenError, Vfs, VfsFile, fsck};
 use testkit::{OpKind, SimFs};
 
 const FIRST: &str = "segments/0000000001.seg";
@@ -32,9 +32,24 @@ fn store() -> SimFs {
 fn check(fs: &SimFs) -> (usize, Vec<String>) {
     let before = fs.changes();
     let mut problems = Vec::new();
-    let objects = fsck(fs.clone(), &mut |problem| problems.push(problem)).unwrap();
+    let mut add = |finding| match finding {
+        Finding::Problem(text) => problems.push(text),
+        Finding::Unfinished(_) => {}
+    };
+    let objects = fsck(fs.clone(), &mut add).unwrap();
     assert_eq!(fs.changes(), before);
     (objects, problems)
+}
+
+fn unfinished(fs: &SimFs) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut add = |finding| {
+        if let Finding::Unfinished(text) = finding {
+            found.push(text);
+        }
+    };
+    fsck(fs.clone(), &mut add).unwrap();
+    found
 }
 
 fn check_one_problem(fs: &SimFs, objects: usize, what: &str) {
@@ -48,6 +63,7 @@ fn a_good_store_has_no_problems() {
     assert_eq!(check(&new_store(1)), (0, vec![]));
     let fs = store();
     assert_eq!(check(&fs), (3, vec![]));
+    assert_eq!(unfinished(&fs), Vec::<String>::new());
     // After a crash, before anything was repaired.
     let mut engine = open(&fs);
     put(&mut engine, &key("a"), b"two");
@@ -121,6 +137,53 @@ fn a_damaged_header_is_reported_and_the_rest_still_checked() {
     engine.close();
     fs.damage(FIRST, 0);
     check_one_problem(&fs, 1, "segment 1");
+}
+
+/// Blocks of the log after its start: one for the segment, one for each of three deletes.
+#[test]
+fn a_damaged_delete_log_is_reported() {
+    let store = || {
+        let fs = new_store(1);
+        let mut engine = open(&fs);
+        for n in 1..=3 {
+            put_new(&mut engine, &chunk(n), &[n; 100]);
+        }
+        for n in 1..=3 {
+            delete(&mut engine, &chunk(n));
+        }
+        engine.close();
+        fs
+    };
+    let log = format!("deletes/{}", store().names("deletes")[0]);
+    let len = store().open_read(log.as_ref()).unwrap().len().unwrap();
+    let blocks = usize::try_from(len).unwrap() / 4096;
+    assert_eq!(blocks, 5);
+    for block in 0..blocks {
+        let fs = store();
+        fs.damage(&log, block * 4096 + 40);
+        if block + 1 < blocks {
+            let (_, problems) = check(&fs);
+            assert_eq!(problems.len(), 1, "block {block}: {problems:?}");
+            assert!(problems[0].contains("delete log"), "{problems:?}");
+        } else {
+            assert_eq!(check(&fs).1, Vec::<String>::new());
+            assert!(unfinished(&fs)[0].contains("delete log"));
+        }
+    }
+}
+
+#[test]
+fn a_damaged_end_of_a_segment_is_reported() {
+    let fs = store();
+    let len = fs.open_read(FIRST.as_ref()).unwrap().len().unwrap();
+    // The trailer. Then nothing tells whether the segment was ever finished.
+    fs.damage(FIRST, usize::try_from(len).unwrap() - 4096);
+    assert_eq!(check(&fs), (3, vec![]));
+    assert!(unfinished(&fs)[0].contains("segment 1"));
+    // Also the last record: it cannot be told from one that was never complete.
+    fs.damage(FIRST, 6 * 4096 + 3000);
+    assert_eq!(check(&fs), (2, vec![]));
+    assert!(unfinished(&fs).concat().contains(chunk(3).key()));
 }
 
 #[test]

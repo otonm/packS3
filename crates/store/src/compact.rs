@@ -51,7 +51,11 @@ impl<V: Vfs> Engine<V> {
             tracing::error!(%error, "compaction failed");
             None
         });
-        self.may_compact = copied.is_some();
+        if copied.is_none() {
+            // Files that were being read when their segments were given up.
+            self.unlink_retired();
+        }
+        self.may_compact = copied.is_some() || !self.unlinks.is_empty();
         copied
     }
 
@@ -78,9 +82,14 @@ impl<V: Vfs> Engine<V> {
             fits
         });
         candidates.truncate(MAX_SOURCES);
-        let useful = candidates.len() > 1 || candidates.iter().any(|(_, i)| i.is_mostly_dead());
-        let chosen = candidates.iter().map(|(id, _)| **id);
-        chosen.filter(|_| useful).collect()
+        if candidates.len() < 2 {
+            // One small segment is no reason, but a mostly dead one always is.
+            candidates = self.segments.iter().filter(|(_, i)| suitable(i)).collect();
+            candidates.retain(|(_, info)| info.is_mostly_dead());
+            candidates.sort_by_key(|(_, info)| info.live_bytes);
+            candidates.truncate(1);
+        }
+        candidates.iter().map(|(id, _)| **id).collect()
     }
 
     fn start_compaction(&mut self) -> io::Result<Option<u64>> {
@@ -105,6 +114,9 @@ impl<V: Vfs> Engine<V> {
         }
         todo.reverse();
         tracing::info!(?sources, records = todo.len(), "compaction started");
+        // What is written from now on gets a higher number than the output, so that it wins even
+        // if the delete log is damaged later.
+        self.seal_active();
         let output = self.create_segment(Kind::Compacted {
             sources: sources.clone(),
         })?;

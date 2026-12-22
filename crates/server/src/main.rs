@@ -80,10 +80,18 @@ fn main() -> anyhow::Result<()> {
 
 fn fsck(config: &config::Config) -> anyhow::Result<()> {
     let mut problems = 0_u64;
-    let objects = store::fsck(store::RealFs::new(&config.data_dir), &mut |problem| {
-        problems = problems.saturating_add(1);
-        say(&problem);
-    })?;
+    let objects = store::fsck(
+        store::RealFs::new(&config.data_dir),
+        &mut |finding| match finding {
+            store::Finding::Problem(text) => {
+                problems = problems.saturating_add(1);
+                say(&text);
+            }
+            store::Finding::Unfinished(text) => {
+                say(&format!("{text} (normal after a crash, otherwise damage)"));
+            }
+        },
+    )?;
     say(&format!("{objects} objects, {problems} problems"));
     anyhow::ensure!(problems == 0, "the store is damaged");
     Ok(())

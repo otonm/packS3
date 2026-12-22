@@ -41,6 +41,28 @@ fn init_refuses_to_replace_anything() {
     assert!(!home.path("data").exists());
 }
 
+/// A wrong owner is likely at the first try. The second one must work.
+#[test]
+fn init_leaves_nothing_behind_when_it_fails() {
+    for name in ["data", "config"] {
+        let home = Home::empty("");
+        let set = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(home.path(name), mode).unwrap();
+        };
+        set(0o500);
+        let output = home.run("init");
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains(home.path(name).to_str().unwrap()), "{text}");
+        set(0o700);
+        assert!(home.run("init").status.success());
+        for dir in ["data/segments", "data/deletes"] {
+            assert_eq!(mode(&home.path(dir)), 0o700);
+        }
+    }
+}
+
 #[test]
 fn serve_refuses_unsafe_or_wrong_setups() {
     let refused = |home: &Home, why: &str| {
@@ -206,12 +228,13 @@ async fn fsck_finds_damage() {
 /// I10: an idle server lets the disks sleep.
 #[tokio::test]
 async fn i10_no_disk_access_when_idle() {
-    let home = Home::new("");
+    let home = Home::new("[compaction]\nidle = 1");
     let server = home.start();
     let mut connection = server.connect().await;
     connection.put(&chunk(1), "data").await.unwrap();
     connection.get(&chunk(1)).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Long enough to look for something to compact, and to find nothing.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let names = [
         "rchar",
         "wchar",

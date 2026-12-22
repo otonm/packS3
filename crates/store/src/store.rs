@@ -96,9 +96,10 @@ fn commit_loop<V: Vfs>(mut engine: Engine<V>, queue: &Receiver<Op>) {
             Ok(op) => op,
             Err(RecvTimeoutError::Timeout) => {
                 let start = Instant::now();
-                let copied = engine.compact().unwrap_or(0);
-                let millis = copied.saturating_mul(1000).checked_div(rate).unwrap_or(0);
-                wait = Duration::from_millis(millis).saturating_sub(start.elapsed());
+                wait = engine.compact().map_or(idle, |copied| {
+                    let millis = copied.saturating_mul(1000).checked_div(rate).unwrap_or(0);
+                    Duration::from_millis(millis).saturating_sub(start.elapsed())
+                });
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,

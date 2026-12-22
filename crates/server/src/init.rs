@@ -6,13 +6,14 @@ use anyhow::{Context, ensure};
 use rustix::rand::{GetRandomFlags, getrandom};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
-use std::fs::{File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{RealFs, Vfs, create_store};
 
+const DIRS: [&str; 2] = ["segments", "deletes"];
 const TEN_YEARS: Duration = Duration::from_hours(24 * 3652);
 
 pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
@@ -23,6 +24,28 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
     ensure!(entries.next().is_none(), "{} is not empty", data.display());
     for path in [&config.credentials_file, &config.tls_cert, &config.tls_key] {
         ensure!(!path.exists(), "{} exists already", path.display());
+    }
+
+    let result = create(config);
+    if result.is_err() {
+        // All of this is new, see above. Otherwise the next try would be refused.
+        for path in [&config.credentials_file, &config.tls_cert, &config.tls_key] {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_file(data.join("STORE"));
+        for name in DIRS {
+            let _ = std::fs::remove_dir_all(data.join(name));
+        }
+    }
+    result
+}
+
+fn create(config: &Config) -> anyhow::Result<()> {
+    let data = &config.data_dir;
+    for name in DIRS {
+        let path = data.join(name);
+        let created = DirBuilder::new().mode(0o700).create(&path);
+        created.with_context(|| path.display().to_string())?;
     }
 
     let access_key = hex(&random::<10>()?);
@@ -40,9 +63,6 @@ pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
     write_new(&config.tls_key, &key.serialize_pem(), 0o600)?;
     write_new(&config.tls_cert, &certificate.pem(), 0o644)?;
 
-    for name in ["segments", "deletes"] {
-        std::fs::create_dir(data.join(name))?;
-    }
     let fs = RealFs::new(data);
     fs.sync_dir(Path::new(""))?;
     let created = now.duration_since(UNIX_EPOCH)?.as_secs();

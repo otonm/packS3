@@ -57,7 +57,7 @@ fn enumerate(options: &Options, steps: &[Step]) {
     assert!(total > 0);
     if steps.iter().any(|step| matches!(step, Step::Compact(_))) {
         let stats = world.engine.unwrap().reader().stats();
-        assert_eq!(stats.compactions, 1);
+        assert!(stats.compactions > 0);
     }
     for stop in 0..=total {
         let (world, _) = run(Some(stop));

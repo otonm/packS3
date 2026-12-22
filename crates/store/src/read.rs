@@ -307,5 +307,14 @@ mod tests {
         drop(reading);
         put(b"4");
         assert!(!first.exists());
+        // Without another change, the next look for something to compact does it.
+        let fifth = dir.path().join(segment::path(5));
+        let reading = put(b"5").shared.segment_file(5).unwrap();
+        put(b"6");
+        assert_eq!(engine.compact(), None);
+        assert!(fifth.exists() && engine.wants_compaction());
+        drop(reading);
+        assert_eq!(engine.compact(), None);
+        assert!(!fifth.exists() && !engine.wants_compaction());
     }
 }
