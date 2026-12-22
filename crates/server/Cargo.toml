@@ -12,3 +12,13 @@ workspace = true
 [[bin]]
 name = "pbs-s3d"
 path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+crc32c.workspace = true
+store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+testkit.workspace = true
