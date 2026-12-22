@@ -13,19 +13,21 @@ It supports what PBS uses and nothing else. It is not a general S3 server.
 
 1. **Create a share** named `pbs-s3`. Primary storage: array, no secondary storage (so no cache pool and no mover). Split level: split any directory. Minimum free space: at least 2 GiB.
 
-2. **Build the image** on any machine with Docker and copy it over:
+2. **Get the image** in Unraid's terminal. GitHub builds and tests it on every change to `main`. As long as this repository is private, you need to log in first, with a [classic personal access token](https://github.com/settings/tokens) that has only the `read:packages` scope as the password:
 
    ```sh
-   docker build -t pbs-s3d .
-   docker save pbs-s3d | ssh root@tower docker load
+   docker login ghcr.io -u <GitHub user name>
+   docker pull ghcr.io/otonm/pbs-s3d:latest
    ```
+
+   Unraid forgets the login when it restarts. The image stays, so you only need to log in again to update.
 
 3. **Create the configuration** in Unraid's terminal. Copy [unraid/config.toml](unraid/config.toml) to `/mnt/user/appdata/pbs-s3d/config.toml`, then:
 
    ```sh
    chown -R 99:100 /mnt/user/pbs-s3 /mnt/user/appdata/pbs-s3d
    docker run --rm -v /mnt/user/pbs-s3:/data -v /mnt/user/appdata/pbs-s3d:/config \
-       pbs-s3d init --config /config/config.toml
+       ghcr.io/otonm/pbs-s3d init --config /config/config.toml
    ```
 
    This prints an access key, a secret key and a fingerprint. PBS needs all three. The keys are also in `credentials.toml`.
@@ -60,11 +62,11 @@ nsenter -n -t $(docker inspect -f '{{.State.Pid}}' pbs-s3d) curl -s http://127.0
 ```sh
 docker stop pbs-s3d
 docker run --rm -v /mnt/user/pbs-s3:/data:ro -v /mnt/user/appdata/pbs-s3d:/config:ro \
-    pbs-s3d fsck --config /config/config.toml
+    ghcr.io/otonm/pbs-s3d fsck --config /config/config.toml
 docker start pbs-s3d
 ```
 
-**Update:** build and load the new image, then recreate the container. Data and keys stay.
+**Update:** pull the new image, then recreate the container. Data and keys stay. Every version also has a tag such as `sha-1a2b3c4`, in case you want to go back.
 
 ## When something goes wrong
 

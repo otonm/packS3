@@ -106,7 +106,7 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **Why:** the image contains one static program and nothing else. Scanners look for packages, and there are none.
 - **Invariant:** none.
 
-## 2026-12-22: the image is built by the owner
-- **What:** nothing is published. The README explains `docker save` and `docker load`.
-- **Why:** publishing was not asked for. It can be added later.
+## 2026-12-22: the image is published on GitHub
+- **What:** every push to `main` that passes all checks publishes `ghcr.io/otonm/pbs-s3d`, as `latest` and with the commit. The published image is the one that was tested.
+- **Why:** the owner asked for it. It is private like the repository, so Unraid has to log in.
 - **Invariant:** none.

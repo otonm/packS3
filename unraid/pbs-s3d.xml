@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>pbs-s3d</Name>
-  <Repository>pbs-s3d:latest</Repository>
+  <Repository>ghcr.io/otonm/pbs-s3d:latest</Repository>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>

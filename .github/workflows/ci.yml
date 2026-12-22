@@ -17,8 +17,30 @@ jobs:
       - run: ./dev check
       - run: ./dev cargo build --release --locked --target x86_64-unknown-linux-musl -p server
   image:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: ./unraid/test
+  # Builds the image, tests it, and publishes exactly that image.
+  publish:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./unraid/test
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: |
+          for tag in latest "sha-${GITHUB_SHA::7}"; do
+            docker tag pbs-s3d:latest "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

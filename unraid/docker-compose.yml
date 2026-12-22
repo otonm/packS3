@@ -1,6 +1,6 @@
 services:
   pbs-s3d:
-    image: pbs-s3d:latest
+    image: ghcr.io/otonm/pbs-s3d:latest
     container_name: pbs-s3d
     restart: unless-stopped
     stop_grace_period: 60s

@@ -13,6 +13,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
  && cp /target/x86_64-unknown-linux-musl/release/pbs-s3d /pbs-s3d
 
 FROM scratch
+LABEL org.opencontainers.image.source=https://github.com/otonm/pbs-s3d
 COPY --from=build /pbs-s3d /pbs-s3d
 # nobody:users on Unraid.
 USER 99:100
