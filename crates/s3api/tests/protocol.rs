@@ -49,6 +49,14 @@ impl Reply {
     }
 }
 
+fn bucket(name: &str, access_key: &str) -> s3api::Bucket {
+    s3api::Bucket {
+        name: name.into(),
+        access_key: access_key.into(),
+        secret_key: "secret".into(),
+    }
+}
+
 struct Server {
     fs: SimFs,
     service: S3Service,
@@ -73,9 +81,7 @@ impl Server {
         };
         let options = s3api::Options {
             region: s3s::region::Region::new("us-west-1".into()).unwrap(),
-            buckets: vec!["pbs".into(), "other".into()],
-            access_key: "key".into(),
-            secret_key: "secret".into(),
+            buckets: vec![bucket("pbs", "key"), bucket("other", "other-key")],
             upload_memory,
             download_memory,
         };
@@ -200,8 +206,9 @@ async fn list_buckets() {
     let s = Server::new();
     let reply = s.request(Method::GET, "/", &[], &[], "").await.expect(200);
     let buckets = values(reply.text(), "Buckets");
-    assert_eq!(values(&buckets[0], "Name"), ["pbs", "other"]);
-    assert_eq!(values(&buckets[0], "CreationDate").len(), 2);
+    // Only the one that the key opens.
+    assert_eq!(values(&buckets[0], "Name"), ["pbs"]);
+    assert_eq!(values(&buckets[0], "CreationDate").len(), 1);
 }
 
 #[tokio::test]
@@ -567,6 +574,41 @@ async fn only_signed_requests_are_accepted() {
     let mut anonymous = signed(|_| {});
     anonymous.headers_mut().remove("authorization");
     s.send(anonymous).await.expect(403);
+}
+
+#[tokio::test]
+async fn a_key_opens_only_its_bucket() {
+    let mut s = Server::new();
+    s.put("x", "data").await.expect(200);
+    s.client.access_key = "other-key".into();
+    let xml = "<Delete><Object><Key>x</Key></Object></Delete>";
+    let list = [("list-type", "2")];
+    let requests: [(Method, &str, &[(&str, &str)], &str); 8] = [
+        (Method::HEAD, "/pbs/", &[], ""),
+        (Method::GET, "/pbs/", &list, ""),
+        (Method::POST, "/pbs/", &[("delete", "")], xml),
+        (Method::GET, "/pbs/x", &[], ""),
+        (Method::HEAD, "/pbs/x", &[], ""),
+        (Method::PUT, "/pbs/x", &[], "new"),
+        (Method::DELETE, "/pbs/x", &[], ""),
+        (Method::DELETE, "/pbs/", &[], ""),
+    ];
+    for (method, path, query, body) in requests {
+        let reply = s.request(method, path, query, &[], body).await;
+        reply.expect(403);
+    }
+    let copy = async |from: &str, to: &str| {
+        let headers = [("x-amz-copy-source", from)];
+        s.request(Method::PUT, to, &[], &headers, "").await
+    };
+    s.request(Method::PUT, "/other/x", &[], &[], "own")
+        .await
+        .expect(200);
+    copy("pbs/x", "/other/stolen").await.expect(403);
+    copy("other/x", "/pbs/x").await.expect(403);
+    copy("other/x", "/other/copy").await.expect(200);
+    s.client.access_key = "key".into();
+    assert_eq!(s.get("x").await.expect(200).body, "data");
 }
 
 #[tokio::test]

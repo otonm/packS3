@@ -1,6 +1,6 @@
 //! The web page: first start, statistics, settings, and who may use it.
 
-use crate::common::{Home, Server, chunk};
+use crate::common::{Home, Server, chunk, mode};
 use http::Request;
 use serde_json::{Value, json};
 
@@ -20,20 +20,22 @@ async fn save(server: &Server, settings: &Value) -> (u16, String) {
     (status.as_u16(), text)
 }
 
-/// Fills in the keys that the page shows.
-async fn use_shown_keys(server: &mut Server) {
+/// Fills in the keys that the page shows for this bucket.
+async fn use_shown_keys(server: &mut Server, bucket: &str) {
     let state = state(server).await;
-    let text = |name: &str| state[name].as_str().unwrap().to_owned();
-    server.client.access_key = text("access_key");
-    server.client.secret_key = text("secret_key");
-    server.fingerprint = text("fingerprint");
+    let mut keys = state["keys"].as_array().unwrap().iter();
+    let key = keys.find(|key| key["bucket"] == bucket).unwrap();
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    server.client.access_key = text(&key["access_key"]);
+    server.client.secret_key = text(&key["secret_key"]);
+    server.fingerprint = text(&state["fingerprint"]);
 }
 
 #[tokio::test]
 async fn the_first_start_creates_everything() {
     let home = Home::empty("");
     let mut server = home.start();
-    use_shown_keys(&mut server).await;
+    use_shown_keys(&mut server, "pbs").await;
     let mut connection = server.connect().await;
     let reply = connection.put(&chunk(1), "data").await.unwrap();
     assert_eq!(reply.status, 200);
@@ -41,7 +43,7 @@ async fn the_first_start_creates_everything() {
     server.terminate();
     assert!(server.wait().success());
     let mut server = home.start();
-    use_shown_keys(&mut server).await;
+    use_shown_keys(&mut server, "pbs").await;
     let mut connection = server.connect().await;
     assert_eq!(connection.get(&chunk(1)).await.body, "data");
 }
@@ -96,12 +98,32 @@ async fn saving_settings_restarts_with_them() {
     let mut connection = server.connect().await;
     assert_eq!(connection.get(&chunk(1)).await.body, "data");
     let reply = connection.put("/second/file", "x").await.unwrap();
+    assert_eq!(reply.status, 403);
+    use_shown_keys(&mut server, "second").await;
+    let mut connection = server.connect().await;
+    let reply = connection.put("/second/file", "x").await.unwrap();
     assert_eq!(reply.status, 200);
+    assert_eq!(connection.get(&chunk(1)).await.status, 403);
     // What the page does not show is kept.
     let text = std::fs::read_to_string(home.path("config.toml")).unwrap();
     assert!(text.contains("admin_port = 0"), "{text}");
     server.terminate();
     assert!(server.wait().success());
+}
+
+#[tokio::test]
+async fn a_removed_bucket_keeps_its_key() {
+    let home = Home::new("");
+    let mut server = home.start();
+    let keys = state(&server).await["keys"].clone();
+    let mut settings = state(&server).await["settings"].clone();
+    for (n, buckets) in [json!(["other"]), json!(["pbs"])].into_iter().enumerate() {
+        settings["buckets"] = buckets;
+        assert_eq!(save(&server, &settings).await.0, 200);
+        server.wait_until_started(n + 2);
+    }
+    assert_eq!(state(&server).await["keys"], keys);
+    assert_eq!(mode(&home.path("config/credentials.toml")), 0o600);
 }
 
 #[tokio::test]

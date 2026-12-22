@@ -50,9 +50,12 @@ fn is_new(config: &Config) -> anyhow::Result<bool> {
 pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
     create(config)?;
     let credentials = Credentials::load(&config.credentials_file)?;
+    for bucket in credentials.of(&config.buckets) {
+        say(&format!("Bucket:      {}", bucket.name));
+        say(&format!("Access key:  {}", bucket.access_key));
+        say(&format!("Secret key:  {}", bucket.secret_key.expose()));
+    }
     let certificate = CertificateDer::from_pem_file(&config.tls_cert)?;
-    say(&format!("Access key:  {}", credentials.access_key));
-    say(&format!("Secret key:  {}", credentials.secret_key.expose()));
     say(&format!("Fingerprint: {}", fingerprint(&certificate)));
     Ok(())
 }
@@ -96,10 +99,7 @@ fn create_files(config: &Config) -> anyhow::Result<()> {
         created.with_context(|| path.display().to_string())?;
     }
 
-    let access_key = hex(&random::<10>()?);
-    let secret_key = hex(&random::<32>()?);
-    let credentials = format!("access_key = \"{access_key}\"\nsecret_key = \"{secret_key}\"\n");
-    write_new(&config.credentials_file, &credentials, 0o600)?;
+    Credentials::default().complete(&config.credentials_file, &config.buckets)?;
 
     let key = rcgen::KeyPair::generate()?;
     // PBS checks the fingerprint, not the name.
@@ -128,7 +128,7 @@ fn write_new(path: &Path, text: &str, mode: u32) -> anyhow::Result<()> {
     write().with_context(|| path.display().to_string())
 }
 
-fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
     let mut bytes = [0; N];
     // Up to 256 bytes always come at once.
     let len = getrandom(&mut bytes, GetRandomFlags::empty())?;
@@ -136,7 +136,7 @@ fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
     Ok(bytes)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut out = String::new();
     for byte in bytes {
         // Writing to a string cannot fail.

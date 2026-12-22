@@ -1,13 +1,15 @@
 //! The configuration file and the secrets next to it.
 
+use crate::init::{hex, random};
 use anyhow::{Context, anyhow, bail, ensure};
 use s3s::auth::SecretKey;
 use s3s::region::Region;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::fs::File;
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -211,7 +213,7 @@ pub(crate) fn save(path: &Path, settings: &Settings) -> anyhow::Result<()> {
     let text = config.to_string();
     // The next start must not fail because of a wrong setting.
     Config::parse(&text)?;
-    write(path, &text)
+    write(path, &text, 0o644)
 }
 
 fn section<'a>(config: &'a mut toml::Table, name: &str) -> anyhow::Result<&'a mut toml::Table> {
@@ -224,14 +226,16 @@ fn section<'a>(config: &'a mut toml::Table, name: &str) -> anyhow::Result<&'a mu
 }
 
 pub(crate) fn write_default(path: &Path) -> anyhow::Result<()> {
-    write(path, DEFAULT)
+    write(path, DEFAULT, 0o644)
 }
 
 /// Replaces a file as a whole, so that a crash leaves the old or the new one.
-fn write(path: &Path, text: &str) -> anyhow::Result<()> {
+fn write(path: &Path, text: &str, mode: u32) -> anyhow::Result<()> {
     let new = path.with_extension("toml.new");
     let write = || {
-        let mut file = File::create(&new)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true).mode(mode);
+        let mut file = options.open(&new)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&new, path)?;
@@ -241,13 +245,17 @@ fn write(path: &Path, text: &str) -> anyhow::Result<()> {
     write().with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// The only user.
+/// The key that opens one bucket.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Credentials {
+pub(crate) struct Key {
     pub(crate) access_key: String,
     pub(crate) secret_key: SecretKey,
 }
+
+/// The keys by bucket, also of buckets that were removed.
+#[derive(Clone, Default, Deserialize)]
+pub(crate) struct Credentials(BTreeMap<String, Key>);
 
 impl Credentials {
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
@@ -255,10 +263,53 @@ impl Credentials {
         let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
         // The parser's own message would quote the line with the secret.
         let Ok(credentials) = toml::from_str(&text) else {
-            bail!("{} needs access_key and secret_key", path.display());
+            bail!(
+                "{} needs access_key and secret_key in a section for each bucket",
+                path.display()
+            );
         };
         Ok(credentials)
     }
+
+    /// Creates keys for buckets that have none, and saves them.
+    pub(crate) fn complete(&mut self, path: &Path, buckets: &[String]) -> anyhow::Result<()> {
+        let before = self.0.len();
+        for bucket in buckets {
+            if !self.0.contains_key(bucket) {
+                self.0.insert(bucket.clone(), new_key()?);
+            }
+        }
+        if self.0.len() == before {
+            return Ok(());
+        }
+        let table = self.0.iter().map(|(bucket, key)| {
+            let mut section = toml::Table::new();
+            section.insert("access_key".into(), key.access_key.clone().into());
+            section.insert("secret_key".into(), key.secret_key.expose().into());
+            (bucket.clone(), section.into())
+        });
+        write(path, &table.collect::<toml::Table>().to_string(), 0o600)
+    }
+
+    /// The key of each of these buckets.
+    pub(crate) fn of(&self, buckets: &[String]) -> Vec<s3api::Bucket> {
+        let bucket = |name: &String| {
+            let key = self.0.get(name)?.clone();
+            Some(s3api::Bucket {
+                name: name.clone(),
+                access_key: key.access_key,
+                secret_key: key.secret_key,
+            })
+        };
+        buckets.iter().filter_map(bucket).collect()
+    }
+}
+
+fn new_key() -> anyhow::Result<Key> {
+    Ok(Key {
+        access_key: hex(&random::<10>()?),
+        secret_key: hex(&random::<32>()?).into(),
+    })
 }
 
 /// Refuses a file with secrets that others can read.

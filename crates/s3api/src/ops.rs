@@ -1,5 +1,6 @@
 //! The operations.
 
+use crate::access::Buckets;
 use crate::error;
 use crate::limits::{Budget, hold};
 use futures::StreamExt;
@@ -23,7 +24,7 @@ const CONTENT_TYPE: &str = "binary/octet-stream";
 
 pub(crate) struct Api<V: Vfs> {
     pub(crate) store: Arc<Store<V>>,
-    pub(crate) buckets: Vec<String>,
+    pub(crate) buckets: Buckets,
     /// Bytes of uploads in memory.
     pub(crate) uploads: Budget,
     /// Bytes of downloads and copies in memory.
@@ -33,16 +34,8 @@ pub(crate) struct Api<V: Vfs> {
 }
 
 impl<V: Vfs> Api<V> {
-    fn check_bucket(&self, bucket: &str) -> S3Result<()> {
-        if self.buckets.iter().any(|known| known == bucket) {
-            Ok(())
-        } else {
-            Err(s3_error!(NoSuchBucket))
-        }
-    }
-
     fn key(&self, bucket: &str, key: &str) -> S3Result<ObjectKey> {
-        self.check_bucket(bucket)?;
+        self.buckets.check_exists(bucket)?;
         ObjectKey::new(bucket, key).map_err(|_| s3_error!(InvalidArgument, "invalid key"))
     }
 
@@ -129,22 +122,23 @@ impl<V: Vfs> S3 for Api<V> {
         &self,
         req: S3Request<HeadBucketInput>,
     ) -> S3Result<S3Response<HeadBucketOutput>> {
-        self.check_bucket(&req.input.bucket)?;
+        self.buckets.check_exists(&req.input.bucket)?;
         Ok(S3Response::new(HeadBucketOutput::default()))
     }
 
     async fn list_buckets(
         &self,
-        _req: S3Request<ListBucketsInput>,
+        req: S3Request<ListBucketsInput>,
     ) -> S3Result<S3Response<ListBucketsOutput>> {
-        let bucket = |name: &String| Bucket {
-            name: Some(name.clone()),
+        let bucket = |name: &str| Bucket {
+            name: Some(name.to_owned()),
             // Not recorded, but clients expect a date.
             creation_date: Some(time(0)),
             ..Bucket::default()
         };
+        let own = self.buckets.of(req.credentials.as_ref());
         Ok(S3Response::new(ListBucketsOutput {
-            buckets: Some(self.buckets.iter().map(bucket).collect()),
+            buckets: Some(own.map(bucket).collect()),
             ..ListBucketsOutput::default()
         }))
     }
@@ -270,6 +264,7 @@ impl<V: Vfs> S3 for Api<V> {
         if conditional {
             return Err(s3_error!(NotImplemented));
         }
+        self.buckets.check_key(req.credentials.as_ref(), bucket)?;
         let source = self.key(bucket, key)?;
         let key = self.key(&input.bucket, &input.key)?;
         // A damaged chunk is copied as it is. PBS keeps such copies for examination.
@@ -329,7 +324,7 @@ impl<V: Vfs> S3 for Api<V> {
         req: S3Request<ListObjectsV2Input>,
     ) -> S3Result<S3Response<ListObjectsV2Output>> {
         let input = req.input;
-        self.check_bucket(&input.bucket)?;
+        self.buckets.check_exists(&input.bucket)?;
         if input.delimiter.is_some() {
             return Err(s3_error!(NotImplemented, "no delimiters"));
         }

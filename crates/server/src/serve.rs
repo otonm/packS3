@@ -50,7 +50,9 @@ pub(crate) enum End {
 
 pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<End> {
     let config = &init::prepare(config_file)?;
-    let credentials = Credentials::load(&config.credentials_file)?;
+    let mut credentials = Credentials::load(&config.credentials_file)?;
+    credentials.complete(&config.credentials_file, &config.buckets)?;
+    let buckets = credentials.of(&config.buckets);
     let tls = TlsAcceptor::from(Arc::new(tls_config(config)?));
 
     let options = store::Options {
@@ -65,9 +67,7 @@ pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<En
     let store = Arc::new(store);
     let options = s3api::Options {
         region: config.region()?,
-        buckets: config.buckets.clone(),
-        access_key: credentials.access_key.clone(),
-        secret_key: credentials.secret_key.clone(),
+        buckets: buckets.clone(),
         upload_memory: config.limits.upload_memory,
         download_memory: config.limits.download_memory,
     };
@@ -86,7 +86,7 @@ pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<En
         .max_blocking_threads(READERS)
         .enable_all()
         .build()?;
-    let result = runtime.block_on(accept(&server, &store, config_file, config, credentials));
+    let result = runtime.block_on(accept(&server, &store, config_file, config, buckets));
     // Reads that are still running are not waited for. They cannot do any harm.
     runtime.shutdown_background();
     store.shutdown();
@@ -128,7 +128,7 @@ async fn accept(
     store: &Arc<Store<RealFs>>,
     config_file: &Path,
     config: &Config,
-    credentials: Credentials,
+    buckets: Vec<s3api::Bucket>,
 ) -> anyhow::Result<End> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -150,7 +150,7 @@ async fn accept(
     let free = Arc::new(Semaphore::new(config.limits.connections));
     let connections = GracefulShutdown::new();
     let (file, reader) = (config_file.to_path_buf(), store.reader().clone());
-    let web = Arc::new(Web::new(file, config, address.port(), credentials, reader)?);
+    let web = Arc::new(Web::new(file, config, address.port(), buckets, reader)?);
     let serve = async {
         // Clients over the limit wait in the listener's queue.
         while let Ok(permit) = Arc::clone(&free).acquire_owned().await {

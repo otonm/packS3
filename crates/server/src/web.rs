@@ -1,6 +1,6 @@
 //! The web page: keys for PBS, statistics and settings. There is no login.
 
-use crate::config::{self, Config, Credentials, Settings};
+use crate::config::{self, Config, Settings};
 use crate::init::fingerprint;
 use anyhow::Context;
 use bytes::Bytes;
@@ -44,8 +44,7 @@ pub(crate) struct Web {
     config_file: PathBuf,
     settings: Settings,
     port: u16,
-    access_key: String,
-    secret_key: s3s::auth::SecretKey,
+    buckets: Vec<s3api::Bucket>,
     fingerprint: String,
     started: Instant,
     reader: Reader<RealFs>,
@@ -58,7 +57,7 @@ impl Web {
         config_file: PathBuf,
         config: &Config,
         port: u16,
-        credentials: Credentials,
+        buckets: Vec<s3api::Bucket>,
         reader: Reader<RealFs>,
     ) -> anyhow::Result<Self> {
         let cert = CertificateDer::from_pem_file(&config.tls_cert);
@@ -67,8 +66,7 @@ impl Web {
             config_file,
             settings: Settings::of(config),
             port,
-            access_key: credentials.access_key,
-            secret_key: credentials.secret_key,
+            buckets,
             fingerprint: fingerprint(&cert),
             started: Instant::now(),
             reader,
@@ -135,10 +133,16 @@ impl Web {
                 "datastores": datastores,
             })
         }).collect();
+        let keys = self.buckets.iter().map(|bucket| {
+            json!({
+                "bucket": bucket.name,
+                "access_key": bucket.access_key,
+                "secret_key": bucket.secret_key.expose(),
+            })
+        });
         json!({
             "port": self.port,
-            "access_key": self.access_key,
-            "secret_key": self.secret_key.expose(),
+            "keys": keys.collect::<Vec<_>>(),
             "fingerprint": self.fingerprint,
             "uptime": self.started.elapsed().as_secs(),
             "read_only": self.reader.is_read_only(),

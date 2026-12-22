@@ -2,10 +2,12 @@
 //!
 //! Implements the nine operations that Proxmox Backup Server uses. Everything else is refused.
 
+mod access;
 mod error;
 mod limits;
 mod ops;
 
+use access::Buckets;
 use limits::Budget;
 use s3s::auth::{SecretKey, SimpleAuth};
 use s3s::config::{S3Config, StaticConfigProvider};
@@ -19,17 +21,24 @@ const MAX_OBJECT: u64 = 256 << 20;
 /// Largest `DeleteObjects` request, in bytes.
 const MAX_XML: usize = 2 << 20;
 
+/// A bucket and the key that opens it.
+#[derive(Clone)]
+pub struct Bucket {
+    /// Its name.
+    pub name: String,
+    /// Access key.
+    pub access_key: String,
+    /// Secret key.
+    pub secret_key: SecretKey,
+}
+
 /// Settings of the S3 service.
 #[derive(Clone)]
 pub struct Options {
     /// The only region accepted in signatures.
     pub region: Region,
     /// Buckets that exist.
-    pub buckets: Vec<String>,
-    /// Access key of the only user.
-    pub access_key: String,
-    /// Secret key of the only user.
-    pub secret_key: SecretKey,
+    pub buckets: Vec<Bucket>,
     /// Most memory for uploads, in bytes.
     pub upload_memory: usize,
     /// Most memory for downloads and copies, in bytes.
@@ -49,18 +58,22 @@ pub fn service<V: Vfs>(store: Arc<Store<V>>, options: Options) -> S3Service {
     config.allow_presigned_url = false;
     config.allow_post_signature = false;
 
+    let mut auth = SimpleAuth::new();
+    for bucket in &options.buckets {
+        auth.register(bucket.access_key.clone(), bucket.secret_key.clone());
+    }
+    let buckets = options.buckets.into_iter();
+    let buckets = Buckets(buckets.map(|b| (b.name, b.access_key)).collect());
     let mut builder = S3ServiceBuilder::new(ops::Api {
         store,
-        buckets: options.buckets,
+        buckets: buckets.clone(),
         uploads: Budget::new(options.upload_memory),
         downloads: Budget::new(options.download_memory),
         queue: Budget::new(QUEUE_LEN),
     });
     builder.set_config(Arc::new(StaticConfigProvider::new(Arc::new(config))));
     // With authentication, unsigned requests are refused by default.
-    builder.set_auth(SimpleAuth::from_single(
-        options.access_key,
-        options.secret_key,
-    ));
+    builder.set_auth(auth);
+    builder.set_access(buckets);
     builder.build()
 }

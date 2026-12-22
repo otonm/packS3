@@ -22,7 +22,7 @@ PBS stores backups as many small chunks. Most S3 servers create a file or more f
 
    If the download of the image is denied, log in first with `docker login ghcr.io` and a GitHub token with the `read:packages` scope. Without Unraid's templates, use [unraid/docker-compose.yml](unraid/docker-compose.yml) and give both folders to user 99, group 100.
 
-3. **Open the web page** at `http://<address of Unraid>:9080`. It shows the keys for PBS, what is stored, and the settings.
+3. **Open the web page** at `http://<address of Unraid>:9080`. It shows the keys, what is stored, and the settings. Each bucket has its own key, which opens nothing else.
 
    > [!CAUTION]
    > The page has no login. Everybody in your network can read the keys there and delete backups with them. Never make its port reachable from the internet.
