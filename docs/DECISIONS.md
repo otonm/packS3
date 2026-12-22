@@ -8,7 +8,7 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **Invariant:** I8 still applies to a missing identity file, a held lock and missing segments.
 
 ## 2026-12-22: `toml`
-- `PLAN.md` lists 0.9. The current release is 1.2. The version is settled when configuration is written (Task 9).
+- `PLAN.md` lists 0.9. Version 1.2 is used, the current release.
 
 ## 2026-12-22: two additions to the `Vfs` traits
 - **What:** `Vfs::open_append` and `VfsFile::try_lock`, which section 5.2 of `PLAN.md` does not list.
@@ -108,5 +108,5 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 
 ## 2026-12-22: the image is published on GitHub
 - **What:** every push to `main` that passes all checks publishes `ghcr.io/otonm/pbs-s3d`, as `latest` and with the commit. The published image is the one that was tested.
-- **Why:** the owner asked for it. It is private like the repository, so Unraid has to log in.
+- **Why:** the owner asked for it. While the image is private, Unraid has to log in. Its visibility is set on GitHub, separately from the repository.
 - **Invariant:** none.

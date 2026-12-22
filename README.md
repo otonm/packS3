@@ -7,13 +7,13 @@ PBS stores a backup as thousands of chunks of up to 4 MiB. Most S3 servers creat
 It supports what PBS uses and nothing else. It is not a general S3 server.
 
 > [!WARNING]
-> This is new software. Use it for a second datastore, and keep your existing backups until it has proved itself. It is not a second copy: important backups need another target too.
+> This is new software. It has passed its tests, but has not yet run on Unraid with a real PBS. Use it for a second datastore, and keep your existing backups until it has proved itself. It is not a second copy: important backups need another target too.
 
 ## Install on Unraid
 
 1. **Create a share** named `pbs-s3`. Primary storage: array, no secondary storage (so no cache pool and no mover). Split level: split any directory. Minimum free space: at least 2 GiB.
 
-2. **Get the image** in Unraid's terminal. GitHub builds and tests it on every change to `main`. As long as this repository is private, you need to log in first, with a [classic personal access token](https://github.com/settings/tokens) that has only the `read:packages` scope as the password:
+2. **Get the image** in Unraid's terminal. GitHub builds and tests it on every change to `main`. As long as the image is private, you need to log in first, with a [classic personal access token](https://github.com/settings/tokens) that has only the `read:packages` scope as the password:
 
    ```sh
    docker login ghcr.io -u <GitHub user name>
@@ -86,7 +86,7 @@ If the disk is lost for good, start once with `serve --config /config/config.tom
 
 ## Safety
 
-These are tested automatically: stopping the disk after every single write, random histories with failing disks, 100 rounds of `kill -9` during uploads, and all operations of Proxmox's own S3 client.
+These are tested automatically: stopping the disk after every single write, random histories with failing disks, 100 rounds of `kill -9` during uploads. All operations of Proxmox's own S3 client (version 1.4.3) also work. That test is started by hand.
 
 On the owner's Unraid server, a VM was cut off once with `qm stop` while writing, and no acknowledged data was lost. That is one try only. It also does not simulate a power failure of the host, because the host keeps running and still writes what it has in memory.
 
@@ -100,4 +100,4 @@ Everything runs in Docker, nothing is installed.
 | `./unraid/test` | Builds and tests the image |
 | `./proxmox-client/test` | Tests with Proxmox's own S3 client (needs about 2 GB) |
 
-[Design](docs/superpowers/specs/2026-12-22-pbs-s3d-design.md) · [Decisions](docs/DECISIONS.md) · [Testing a share](docs/PROBE.md) · [Measuring the speed](docs/PERFORMANCE.md)
+[Original specification](PLAN.md) · [Design](docs/superpowers/specs/2026-12-22-pbs-s3d-design.md) · [Implementation plan and status](docs/superpowers/plans/2026-12-22-pbs-s3d.md) · [Decisions](docs/DECISIONS.md) · [Testing a share](docs/PROBE.md) · [Measuring the speed](docs/PERFORMANCE.md)

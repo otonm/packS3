@@ -1,6 +1,6 @@
 # pbs-s3d: design (trimmed engine)
 
-Status: **approved by the owner**. Date: 2026-12-22.
+Status: **approved by the owner and implemented**. Date: 2026-12-22. Where the program differs, `docs/DECISIONS.md` says how and why.
 
 `PLAN.md` is the base specification. This document changes parts of it. **Where the two differ, this document wins**; anything not mentioned here stays as `PLAN.md` has it. Section numbers such as "P7.4" refer to `PLAN.md`.
 
@@ -31,7 +31,7 @@ The owner used RustFS as the S3 backend for Proxmox Backup Server. It created ma
 ## 3. What is removed
 
 - **Space declarations and segment-local space ids.** Every record stores its full key.
-- **256 locks per datastore.** One `RwLock<BTreeMap<[u8; 32], ChunkLoc>>` per datastore. There is one writer, and a listing page holds the read lock for at most 1000 entries.
+- **256 locks per datastore.** One `RwLock` for the whole index. There is one writer, and a listing page holds the read lock for at most 1001 entries.
 - **The `shfs-probe` binary and `probe` crate.** Replaced by `pbs-s3d probe …`, using the server's own file code (`RealFs`).
 - **`export`.** `fsck` stays.
 

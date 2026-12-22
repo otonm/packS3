@@ -65,6 +65,8 @@ rmdir /mnt/disk1/pbs-probe-bench
 
 Use a different directory name than the share's on `/mnt/disk1`, as shown. Mixing `/mnt/user` and `/mnt/diskN` paths of the same share can destroy files.
 
-## 5. Report
+## 5. Results
 
-Send the output of `caps`, the last `verify`, and the four `bench` tables. Then delete the share.
+One round on the owner's Unraid passed on 2026-12-22: 899 acknowledged records, 0 missing or damaged, and all three lines of `caps` said `works`. `bench` has not been run yet.
+
+Delete the test share when you are done.
