@@ -1,0 +1,189 @@
+//! Starting on damaged, unreadable or missing files. Most cases came out of a review.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code"
+)]
+
+mod common;
+
+use common::{
+    Done, EIO, chunk, delete, get, key, new_store, open, options, put, put_new, try_open,
+};
+use std::path::Path;
+use store::{Engine, OpenError, Options, StoreError, Vfs};
+use testkit::{OpKind, SimFs};
+
+const FIRST: &str = "segments/0000000001.seg";
+
+/// A segment without a footer that holds chunks 1 to 3. Each takes blocks 1-3, 4-6 and 7-9.
+fn unsealed() -> SimFs {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    for i in 1..=3 {
+        put_new(&mut engine, &chunk(i), &[i; 9000]);
+    }
+    fs.process_crash()
+}
+
+#[test]
+fn a_bad_sector_costs_only_the_object_on_it() {
+    // In the payload: the object is known, reading it fails.
+    let fs = unsealed();
+    fs.break_sector(FIRST, 2);
+    for _ in 0..2 {
+        let engine = open(&fs);
+        assert!(!engine.reader().is_read_only());
+        assert!(matches!(
+            engine.reader().get(&chunk(1)),
+            Err(StoreError::Io(_))
+        ));
+        assert_eq!(get(&engine, &chunk(2)).unwrap(), [2; 9000]);
+        assert_eq!(get(&engine, &chunk(3)).unwrap(), [3; 9000]);
+    }
+    // In the header: the object cannot be found, the others can.
+    let fs = unsealed();
+    fs.break_sector(FIRST, 4);
+    let engine = open(&fs);
+    assert_eq!(get(&engine, &chunk(1)).unwrap(), [1; 9000]);
+    assert_eq!(get(&engine, &chunk(2)), None);
+    assert_eq!(get(&engine, &chunk(3)).unwrap(), [3; 9000]);
+}
+
+#[test]
+fn a_bad_sector_after_a_failed_write_does_not_stop_the_next_start() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), &[1; 9000]);
+    fs.fail_nth(OpKind::Sync, 1, EIO);
+    assert_eq!(put_new(&mut engine, &chunk(2), &[2; 9000]), Done::Failed);
+    assert_eq!(put_new(&mut engine, &chunk(2), &[2; 9000]), Done::Stored);
+    engine.close();
+    fs.break_sector(FIRST, 5);
+    let engine = open(&fs);
+    assert_eq!(get(&engine, &chunk(1)).unwrap(), [1; 9000]);
+    assert_eq!(get(&engine, &chunk(2)).unwrap(), [2; 9000]);
+}
+
+#[test]
+fn an_unreadable_footer_falls_back_to_scanning() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), b"x");
+    engine.close();
+    for block in [2, 3] {
+        let fs = fs.crash(1);
+        fs.break_sector(FIRST, block);
+        assert_eq!(get(&open(&fs), &chunk(1)).unwrap(), b"x");
+    }
+}
+
+/// The disk may only be unreachable for now, so nothing on it may be given up.
+#[test]
+fn unreadable_segments_are_never_removed() {
+    let fs = unsealed();
+    for block in 1..10 {
+        fs.break_sector(FIRST, block);
+    }
+    let engine = open(&fs);
+    assert_eq!(get(&engine, &chunk(1)), None);
+    drop(engine);
+    assert!(fs.names("segments").contains(&"0000000001.seg".to_owned()));
+
+    let fs = unsealed();
+    fs.break_sector(FIRST, 0);
+    assert!(
+        matches!(try_open(&fs), Err(OpenError::Io { .. })),
+        "cannot be classified"
+    );
+    assert_eq!(fs.names("segments"), ["0000000001.seg"]);
+}
+
+#[test]
+fn i8_refuses_without_a_delete_log() {
+    let fs = new_store(1);
+    for i in 1..=3 {
+        let mut engine = open(&fs);
+        put_new(&mut engine, &chunk(i), b"x");
+        engine.close();
+    }
+    for log in fs.names("deletes") {
+        fs.unlink(Path::new(&format!("deletes/{log}"))).unwrap();
+    }
+    fs.unlink(Path::new("segments/0000000003.seg")).unwrap();
+    assert!(matches!(try_open(&fs), Err(OpenError::MissingLog)));
+    let accept = Options {
+        accept_missing: true,
+        ..options()
+    };
+    let engine = Engine::open(fs, accept).unwrap();
+    assert_eq!(engine.reader().object_count(), 2);
+}
+
+#[test]
+fn i8_refuses_when_everything_but_the_identity_is_gone() {
+    let fs = new_store(1);
+    for log in fs.names("deletes") {
+        fs.unlink(Path::new(&format!("deletes/{log}"))).unwrap();
+    }
+    assert!(matches!(try_open(&fs), Err(OpenError::MissingLog)));
+}
+
+#[test]
+fn i8_refuses_when_the_only_log_block_is_damaged() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), b"x");
+    put_new(&mut engine, &chunk(2), b"y");
+    delete(&mut engine, &chunk(1));
+    engine.close();
+    drop(open(&fs));
+    fs.damage(&format!("deletes/{}", fs.names("deletes")[0]), 40);
+    assert!(matches!(try_open(&fs), Err(OpenError::MissingLog)));
+}
+
+#[test]
+fn i8_refuses_when_a_finished_segment_became_empty() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), b"x");
+    engine.close();
+    fs.unlink(Path::new(FIRST)).unwrap();
+    fs.create_new(Path::new(FIRST)).unwrap();
+    assert!(matches!(try_open(&fs), Err(OpenError::DamagedSegment(1))));
+    assert_eq!(fs.names("segments"), ["0000000001.seg"]);
+}
+
+#[test]
+fn i7_damage_in_a_sealed_segment_stays_visible_without_its_footer() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), &[7; 1000]);
+    engine.close();
+    fs.damage(FIRST, 4096 + 600);
+    fs.damage(FIRST, 8192 + 20);
+    assert_ne!(get(&open(&fs), &chunk(1)).unwrap(), [7; 1000]);
+}
+
+#[test]
+fn unusual_keys_survive_a_restart() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    let keys = [
+        "ds/a b",
+        "ds/a+b",
+        "ds/a%20b",
+        "ds/2026-12-22T10:00:00Z",
+        "ds/ž",
+    ]
+    .map(key);
+    for (key, body) in keys.iter().zip(1..) {
+        put(&mut engine, key, &[body]);
+    }
+    let engine = open(&fs.crash(1));
+    for (key, body) in keys.iter().zip(1..) {
+        assert_eq!(get(&engine, key).unwrap(), [body]);
+    }
+}

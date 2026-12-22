@@ -159,6 +159,7 @@ mod tests {
             ("b", "a\0b"),
             ("a\0b", "k"),
             ("b", &"k".repeat(1025)),
+            (&"b".repeat(64), "k"),
         ] {
             assert_eq!(ObjectKey::new(bucket, key), Err(InvalidKey));
         }

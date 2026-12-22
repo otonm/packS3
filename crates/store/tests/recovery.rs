@@ -134,6 +134,7 @@ fn i8_refuses_a_segment_it_cannot_classify() {
 #[test]
 fn segment_without_header_or_records_is_removed() {
     let fs = new_store(1);
+    drop(open(&fs));
     fs.create_new(Path::new("segments/0000000001.seg")).unwrap();
     let mut engine = open(&fs);
     assert_eq!(fs.names("segments"), [""; 0]);

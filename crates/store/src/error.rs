@@ -47,7 +47,10 @@ pub enum OpenError {
     /// Segments are gone although nothing removed them.
     #[error("segments {0:?} are missing: a disk may be missing")]
     MissingSegments(Vec<u64>),
-    /// The segment holds records, but its header is damaged or belongs to another store.
+    /// No part of the delete log is readable, so nothing tells which segments should be here.
+    #[error("the delete log is missing or damaged: a disk may be missing")]
+    MissingLog,
+    /// The segment's header is damaged or belongs to another store.
     #[error("the header of segment {0} is damaged or belongs to another store")]
     DamagedSegment(u64),
     /// The filesystem reported an error.

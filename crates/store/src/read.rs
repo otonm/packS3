@@ -226,3 +226,22 @@ impl<V: Vfs> Reader<V> {
         handles.len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::realfs::RealFs;
+
+    #[test]
+    fn a_segment_is_not_released_while_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(segment::DIR)).unwrap();
+        std::fs::write(dir.path().join(segment::path(1)), b"x").unwrap();
+        let shared = Shared::new(RealFs::new(dir.path()), [0; 16]);
+        assert!(shared.release_segment(1), "not open at all");
+        let reading = shared.segment_file(1).unwrap();
+        assert!(!shared.release_segment(1));
+        drop(reading);
+        assert!(shared.release_segment(1));
+    }
+}

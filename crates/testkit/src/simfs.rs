@@ -94,6 +94,8 @@ struct Inode {
     dirty: BTreeSet<usize>,
     /// Blocks that have been part of a successful sync.
     synced: BTreeSet<usize>,
+    /// Blocks on broken sectors.
+    unreadable: BTreeSet<usize>,
     locked: bool,
 }
 
@@ -292,6 +294,9 @@ impl SimFs {
                 let disk = inode.after_crash(&mut rng);
                 Inode {
                     cache: disk.clone(),
+                    // Whatever is on disk now has to be left alone from here on.
+                    synced: (0..disk.len().div_ceil(BLOCK)).collect(),
+                    unreadable: inode.unreadable.clone(),
                     disk,
                     ..Inode::default()
                 }
@@ -392,6 +397,13 @@ impl SimFs {
         let file = &mut state.inodes[inode];
         file.cache[offset] ^= 1;
         file.disk[offset] ^= 1;
+    }
+
+    /// Makes one 4 KiB block of a file fail every read, also after crashes.
+    pub fn break_sector(&self, path: &str, block: usize) {
+        let mut state = lock(&self.state);
+        let inode = state.names[Path::new(path)];
+        state.inodes[inode].unreadable.insert(block);
     }
 
     /// Names in a directory as processes see them, without counting as an operation.
@@ -513,8 +525,17 @@ impl VfsFile for SimFile {
         let offset = to_usize(offset)?;
         let mut state = lock(&self.state);
         state.begin(OpKind::Read)?;
-        let cache = &state.inodes[self.inode].cache;
+        let Inode {
+            cache, unreadable, ..
+        } = &state.inodes[self.inode];
         let end = offset.saturating_add(buf.len());
+        if unreadable
+            .range(offset / BLOCK..end.div_ceil(BLOCK))
+            .next()
+            .is_some()
+        {
+            return Err(io::Error::from_raw_os_error(5));
+        }
         buf.copy_from_slice(cache.get(offset..end).ok_or(ErrorKind::UnexpectedEof)?);
         Ok(())
     }

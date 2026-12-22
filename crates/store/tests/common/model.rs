@@ -37,6 +37,8 @@ impl Model {
                     states.retain(Option::is_some);
                     assert!(!states.is_empty(), "{key:?} cannot exist");
                 }
+                // The key certainly exists, so nothing may be written, whatever the outcome.
+                Do::PutNew(key, _) if self.states(key).iter().all(Option::is_some) => {}
                 Do::Put(key, body) | Do::PutNew(key, body) => {
                     self.set(key, Some(body.to_vec()), done.ok());
                 }
