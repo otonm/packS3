@@ -384,7 +384,7 @@ impl SimFs {
         changes.map(|(_, count)| count).sum()
     }
 
-    /// Number of writes to blocks that had already been synced (invariant I3).
+    /// Number of writes to blocks that had already been synced.
     #[must_use]
     pub fn rewritten_blocks(&self) -> u64 {
         lock(&self.state).rewritten

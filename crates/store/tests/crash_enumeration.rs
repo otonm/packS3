@@ -180,9 +180,9 @@ fn failed_log_writes() {
     enumerate(&options(), &steps);
 }
 
-/// I6: the copies are complete before their sources are given up, at every moment.
+/// The copies are complete before their sources are given up, at every moment.
 #[test]
-fn i6_retiring_before_output_sync_loses_data() {
+fn retiring_before_output_sync_loses_data() {
     let steps = [
         new_chunk(1, 9000),
         new_chunk(2, 3000),

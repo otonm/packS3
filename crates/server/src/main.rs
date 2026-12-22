@@ -3,7 +3,6 @@
 mod admin;
 mod config;
 mod init;
-mod probe;
 mod progress;
 mod serve;
 
@@ -52,9 +51,6 @@ enum Command {
         #[arg(long, default_value_t = config::ADMIN_PORT)]
         port: u16,
     },
-    /// Test whether a share is safe and fast enough to hold a store.
-    #[command(subcommand)]
-    Probe(probe::Command),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -70,7 +66,6 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Fsck { config } => fsck(&config::Config::load(&config)?),
         Command::Healthcheck { port } => admin::healthcheck(port),
-        Command::Probe(command) => probe::run(command),
     }
 }
 

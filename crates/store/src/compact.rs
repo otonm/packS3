@@ -270,7 +270,7 @@ impl<F: VfsFile> Compaction<F> {
     ) -> io::Result<()> {
         let output = &mut self.output;
         let start = output.end;
-        // The checksum stays the same, so that damage remains visible (I7).
+        // The checksum stays the same, so that damage remains visible.
         record.offset = u32::try_from(start).map_err(io::Error::other)?;
         let batch = output.batch.saturating_add(1);
         let head = record.encode_head(output.seed, batch);
@@ -282,7 +282,7 @@ impl<F: VfsFile> Compaction<F> {
         self.origins.push(origin);
         self.unsynced = self.unsynced.saturating_add(end.saturating_sub(start));
         // Many small syncs instead of a big one, which an upload might have to wait for. Synced
-        // blocks are not written again (I3).
+        // blocks are not written again.
         if self.unsynced >= sync_after {
             output
                 .file

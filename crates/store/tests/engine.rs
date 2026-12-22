@@ -20,7 +20,7 @@ use testkit::OpKind;
 const SEEDS: u64 = 100;
 
 #[test]
-fn i1_acked_put_survives_crash() {
+fn acked_put_survives_crash() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     assert_eq!(put(&mut engine, &key("a"), b"one"), Done::Stored);
@@ -33,7 +33,7 @@ fn i1_acked_put_survives_crash() {
 }
 
 #[test]
-fn i1_acked_replace_and_delete_survive_crash() {
+fn acked_replace_and_delete_survive_crash() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     put(&mut engine, &key("a"), b"one");
@@ -49,7 +49,7 @@ fn i1_acked_replace_and_delete_survive_crash() {
 }
 
 #[test]
-fn i2_duplicate_in_the_same_batch_shares_the_outcome() {
+fn duplicate_in_the_same_batch_shares_the_outcome() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     let twice = || {
@@ -66,7 +66,7 @@ fn i2_duplicate_in_the_same_batch_shares_the_outcome() {
 }
 
 #[test]
-fn i3_synced_blocks_are_never_rewritten() {
+fn synced_blocks_are_never_rewritten() {
     let mut fs = new_store(1);
     let mut engine = open(&fs);
     for i in 0..60 {
@@ -87,7 +87,7 @@ fn i3_synced_blocks_are_never_rewritten() {
 }
 
 #[test]
-fn i4_after_a_failed_sync_the_segment_is_abandoned() {
+fn after_a_failed_sync_the_segment_is_abandoned() {
     for op in [OpKind::Sync, OpKind::Write] {
         let fs = new_store(1);
         let mut engine = open(&fs);
@@ -288,7 +288,7 @@ fn damage_first_record(fs: &testkit::SimFs, at: usize) {
 }
 
 #[test]
-fn i7_damaged_chunk_returns_stored_bytes() {
+fn damaged_chunk_returns_stored_bytes() {
     let body = vec![7; 1000];
     // In the payload, and in the header.
     for at in [600, 21] {
@@ -304,7 +304,7 @@ fn i7_damaged_chunk_returns_stored_bytes() {
 }
 
 #[test]
-fn i7_damaged_metadata_is_an_error() {
+fn damaged_metadata_is_an_error() {
     for at in [600, 21] {
         let fs = new_store(1);
         let mut engine = open(&fs);
@@ -316,7 +316,7 @@ fn i7_damaged_metadata_is_an_error() {
 }
 
 #[test]
-fn i7_damage_is_still_visible_after_a_restart() {
+fn damage_is_still_visible_after_a_restart() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     put_new(&mut engine, &chunk(1), &[7; 1000]);

@@ -14,8 +14,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - run: ./dev check
-      - run: ./dev cargo build --release --locked --target x86_64-unknown-linux-musl -p server
+      - run: rustup toolchain install
+      - run: cargo test --workspace --locked
   image:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

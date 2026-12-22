@@ -1,10 +1,10 @@
-//! I11: secrets never reach the log.
+//! Secrets never reach the log.
 
 use crate::common::{Home, chunk};
 use http::Method;
 
 #[tokio::test]
-async fn i11_no_secrets_in_the_log_at_trace_level() {
+async fn no_secrets_in_the_log_at_trace_level() {
     let home = Home::new("");
     let mut server = home.start_logging("trace");
     let mut connection = server.connect().await;

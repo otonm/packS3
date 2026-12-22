@@ -1,4 +1,4 @@
-//! I9: limits on memory, connections and slow clients.
+//! Limits on memory, connections and slow clients.
 
 use crate::common::{Home, Server, chunk};
 use bytes::Bytes;
@@ -22,7 +22,7 @@ fn head(server: &Server, method: Method, path: &str, body: &Bytes) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i9_200_parallel_uploads_stay_within_the_memory_limit() {
+async fn parallel_uploads_stay_within_the_memory_limit() {
     let home = Home::new("upload_memory = \"16MiB\"");
     let server = Arc::new(home.start());
     let start = server.proc("status", "VmHWM") / 1024;
@@ -43,7 +43,7 @@ async fn i9_200_parallel_uploads_stay_within_the_memory_limit() {
 
 /// Nobody can make the metrics grow for ever.
 #[tokio::test]
-async fn i9_unknown_methods_are_counted_together() {
+async fn unknown_methods_are_counted_together() {
     let home = Home::new("");
     let server = home.start();
     let mut connection = server.connect().await;
@@ -59,7 +59,7 @@ async fn i9_unknown_methods_are_counted_together() {
 }
 
 #[tokio::test]
-async fn i9_connections_are_limited() {
+async fn connections_are_limited() {
     let home = Home::new("connections = 2");
     let server = home.start();
     let first = server.connect().await;
@@ -72,7 +72,7 @@ async fn i9_connections_are_limited() {
 
 /// One byte per second is progress, but not enough.
 #[tokio::test]
-async fn i9_a_slow_upload_is_ended() {
+async fn a_slow_upload_is_ended() {
     let home = Home::new("progress_timeout = 2");
     let server = home.start();
     let mut tls = server.connect_tls(b"http/1.1").await.unwrap();
@@ -95,7 +95,7 @@ async fn i9_a_slow_upload_is_ended() {
 }
 
 #[tokio::test]
-async fn i9_a_client_that_stops_reading_is_disconnected() {
+async fn a_client_that_stops_reading_is_disconnected() {
     let home = Home::new("progress_timeout = 1");
     let server = home.start();
     let mut connection = server.connect().await;
@@ -109,10 +109,10 @@ async fn i9_a_client_that_stops_reading_is_disconnected() {
     assert!(received.len() < 50 << 20, "got everything");
 }
 
-/// The answer to an open question in the plan: hyper's header timeout also runs while a
+/// hyper's header timeout also runs while a
 /// connection is idle. The connection is closed properly, so clients just open a new one.
 #[tokio::test]
-async fn i9_idle_connections_are_closed_cleanly() {
+async fn idle_connections_are_closed_cleanly() {
     let home = Home::new("header_timeout = 2");
     let server = home.start();
     let mut tls = server.connect_tls(b"http/1.1").await.unwrap();

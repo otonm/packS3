@@ -17,7 +17,6 @@ path = "src/main.rs"
 anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
-crc32c.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true

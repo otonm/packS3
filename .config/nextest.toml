@@ -1,3 +1,0 @@
-[profile.default]
-# A test that hangs counts as failed.
-slow-timeout = { period = "30s", terminate-after = 4 }

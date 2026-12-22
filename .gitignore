@@ -1,5 +1,4 @@
-/dist/
-/mutants.out*/
-/proxmox-client/target/
+/target/
 /docs/superpowers/
 /.superpowers/
+/dist/

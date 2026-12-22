@@ -66,7 +66,7 @@ fn a_mostly_dead_segment_is_replaced() {
     assert_eq!((stats.compactions, stats.segments), (1, 2));
     // Header, 6 KB of records, footer and trailer, beside a segment of 44 KiB.
     assert!(stats.segment_bytes < 80 << 10, "{stats:?}");
-    assert_eq!(fs.rewritten_blocks(), 0, "I3");
+    assert_eq!(fs.rewritten_blocks(), 0, "a synced block was rewritten");
     for seed in 0..SEEDS {
         let engine = open(&fs.crash(seed));
         assert_mostly_dead_content(&engine);
@@ -253,7 +253,7 @@ fn a_mostly_dead_segment_is_not_kept_by_a_full_one() {
 }
 
 #[test]
-fn i7_damage_is_copied_as_it_is() {
+fn damage_is_copied_as_it_is() {
     let fs = new_store(1);
     let mut engine = mostly_dead(&fs);
     // The header is one block, chunk 1 takes ten, `a` one.
@@ -375,7 +375,7 @@ fn an_unfinished_output_is_discarded_at_the_next_start() {
     assert_mostly_dead_content(&engine);
     compact_all(&mut engine);
     assert_eq!(engine.reader().stats().compactions, 1);
-    // I5: its number is not used again.
+    // Its number is not used again.
     assert!(!fs.names("segments").contains(&output));
     assert_mostly_dead_content(&engine);
 }

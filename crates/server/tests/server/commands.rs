@@ -225,9 +225,9 @@ async fn fsck_finds_damage() {
     );
 }
 
-/// I10: an idle server lets the disks sleep.
+/// An idle server lets the disks sleep.
 #[tokio::test]
-async fn i10_no_disk_access_when_idle() {
+async fn no_disk_access_when_idle() {
     let home = Home::new("[compaction]\nidle = 1");
     let server = home.start();
     let mut connection = server.connect().await;

@@ -1,6 +1,6 @@
 //! Encoding of the delete log: which records are dead and which segments are gone.
 
-use crate::format::{BLOCK, Block, Reader, crc_matches};
+use crate::format::{BLOCK, Block, Reader};
 use crate::vfs::{Vfs, VfsFile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -71,7 +71,7 @@ impl LogBlock {
         let known = r.array()? == MAGIC && r.u16()? == VERSION;
         let count = usize::from(r.u16()?);
         let (sequence, floor, crc) = (r.u64()?, r.u64()?, r.u32()?);
-        let intact = crc_matches(crc, checksum(head, r.0));
+        let intact = crc == checksum(head, r.0);
         if !known || !intact || r.u32()? != 0 || count > ENTRIES_PER_BLOCK {
             return None;
         }

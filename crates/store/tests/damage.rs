@@ -1,4 +1,4 @@
-//! Starting on damaged, unreadable or missing files. Most cases came out of a review.
+//! Starting on damaged, unreadable or missing files.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -113,7 +113,7 @@ fn unreadable_segments_are_never_removed() {
 }
 
 #[test]
-fn i8_refuses_without_a_delete_log() {
+fn refuses_without_a_delete_log() {
     let fs = new_store(1);
     for i in 1..=3 {
         let mut engine = open(&fs);
@@ -134,7 +134,7 @@ fn i8_refuses_without_a_delete_log() {
 }
 
 #[test]
-fn i8_refuses_when_everything_but_the_identity_is_gone() {
+fn refuses_when_everything_but_the_identity_is_gone() {
     let fs = new_store(1);
     for log in fs.names("deletes") {
         fs.unlink(Path::new(&format!("deletes/{log}"))).unwrap();
@@ -143,7 +143,7 @@ fn i8_refuses_when_everything_but_the_identity_is_gone() {
 }
 
 #[test]
-fn i8_refuses_when_the_only_log_block_is_damaged() {
+fn refuses_when_the_only_log_block_is_damaged() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     put_new(&mut engine, &chunk(1), b"x");
@@ -156,7 +156,7 @@ fn i8_refuses_when_the_only_log_block_is_damaged() {
 }
 
 #[test]
-fn i8_refuses_when_a_finished_segment_became_empty() {
+fn refuses_when_a_finished_segment_became_empty() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     put_new(&mut engine, &chunk(1), b"x");
@@ -168,7 +168,7 @@ fn i8_refuses_when_a_finished_segment_became_empty() {
 }
 
 #[test]
-fn i7_damage_in_a_sealed_segment_stays_visible_without_its_footer() {
+fn damage_in_a_sealed_segment_stays_visible_without_its_footer() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     put_new(&mut engine, &chunk(1), &[7; 1000]);
@@ -213,7 +213,7 @@ fn identity_problems_are_told_apart() {
 }
 
 #[test]
-fn i8_refuses_a_segment_that_belongs_elsewhere() {
+fn refuses_a_segment_that_belongs_elsewhere() {
     let store = |uuid| {
         let dir = tempfile::tempdir().unwrap();
         for name in ["segments", "deletes"] {

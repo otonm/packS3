@@ -59,7 +59,7 @@ fn older_version_survives_a_crash_while_the_final_batch_is_rewritten() {
 }
 
 #[test]
-fn i5_ids_are_never_reused() {
+fn ids_are_never_reused() {
     let mut fs = new_store(1);
     let mut highest = String::new();
     for seed in 0..10 {
@@ -74,7 +74,7 @@ fn i5_ids_are_never_reused() {
 }
 
 #[test]
-fn i8_refuses_without_identity() {
+fn refuses_without_identity() {
     let fs = SimFs::new(&["", "segments", "deletes"], 1);
     assert!(matches!(try_open(&fs), Err(OpenError::NotAStore)));
     let fs = new_store(1);
@@ -83,7 +83,7 @@ fn i8_refuses_without_identity() {
 }
 
 #[test]
-fn i8_refuses_while_another_instance_runs() {
+fn refuses_while_another_instance_runs() {
     let fs = new_store(1);
     let engine = open(&fs);
     assert!(matches!(try_open(&fs), Err(OpenError::Locked)));
@@ -104,7 +104,7 @@ fn three_segments() -> SimFs {
 }
 
 #[test]
-fn i8_refuses_when_a_segment_is_missing() {
+fn refuses_when_a_segment_is_missing() {
     // Also for the newest one, which only the delete log knows about.
     for missing in 0..3 {
         let fs = three_segments();
@@ -123,7 +123,7 @@ fn i8_refuses_when_a_segment_is_missing() {
 }
 
 #[test]
-fn i8_refuses_a_segment_it_cannot_classify() {
+fn refuses_a_segment_it_cannot_classify() {
     let fs = three_segments();
     let path = format!("segments/{}", fs.names("segments")[0]);
     fs.damage(&path, 30);

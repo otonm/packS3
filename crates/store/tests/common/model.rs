@@ -52,7 +52,7 @@ impl Model {
     }
 
     /// Checks everything the engine serves. If it accepts changes, then what it serves is durable
-    /// (I2), so from now on nothing else is allowed. `context` names the case.
+    ///, so from now on nothing else is allowed. `context` names the case.
     pub(crate) fn check(&mut self, engine: &Engine<SimFs>, settled: bool, context: &str) {
         let mut listed = Vec::new();
         for (key, states) in &mut self.allowed {
@@ -161,7 +161,11 @@ impl World {
     }
 
     pub(crate) fn assert_no_rewrites(&self) {
-        assert_eq!(self.fs.rewritten_blocks(), 0, "I3");
+        assert_eq!(
+            self.fs.rewritten_blocks(),
+            0,
+            "a synced block was rewritten"
+        );
     }
 }
 
@@ -176,7 +180,11 @@ pub(crate) fn check_after_crash(fs: &SimFs, model: &Model, options: &Options, co
     let new = key("written after the crash");
     assert_eq!(put(&mut engine, &new, b"new"), Done::Stored, "{context}");
     model.set(&new, Some(b"new".to_vec()), true);
-    assert_eq!(fs.rewritten_blocks(), 0, "{context}: I3");
+    assert_eq!(
+        fs.rewritten_blocks(),
+        0,
+        "{context}: a synced block was rewritten"
+    );
     let again = Engine::open(fs.crash(1), options.clone()).unwrap();
     model.check(&again, true, &format!("{context}, then a second crash"));
 }

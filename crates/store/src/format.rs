@@ -80,11 +80,6 @@ impl Seed {
     }
 }
 
-/// Fuzzing accepts wrong checksums, or it would never get past them.
-pub(crate) fn crc_matches(stored: u32, actual: u32) -> bool {
-    stored == actual || cfg!(fuzzing)
-}
-
 /// Takes fields off the front of a byte slice.
 pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
@@ -130,7 +125,7 @@ fn seal_block(magic: [u8; 8], seed: Seed, fields: &[&[u8]]) -> Block {
 fn open_block(block: &Block, magic: [u8; 8], seed: Seed) -> Option<Reader<'_>> {
     let mut r = Reader(block);
     let magic_ok = r.array()? == magic;
-    let crc_ok = crc_matches(r.u32()?, crc32c::crc32c_append(seed.0, r.0));
+    let crc_ok = r.u32()? == crc32c::crc32c_append(seed.0, r.0);
     (magic_ok && crc_ok && r.u32()? == VERSION).then_some(r)
 }
 
@@ -190,8 +185,7 @@ impl Record {
         let (own_offset, payload_crc, crc) = (r.u32()?, r.u32()?, r.u32()?);
         let key = r.take(key_len)?;
         let actual = crc32c::crc32c_append(crc32c::crc32c_append(seed.0, checked), key);
-        if !crc_matches(crc, actual) || u64::from(own_offset) != offset || payload_len > MAX_PAYLOAD
-        {
+        if crc != actual || u64::from(own_offset) != offset || payload_len > MAX_PAYLOAD {
             return None;
         }
         let record = Self {
@@ -314,10 +308,7 @@ pub(crate) fn encode_footer(records: &[Record], seed: Seed) -> Vec<u8> {
 
 pub(crate) fn decode_footer(bytes: &[u8], seed: Seed) -> Option<Vec<Record>> {
     let (body, crc) = bytes.split_last_chunk::<4>()?;
-    if !crc_matches(
-        u32::from_le_bytes(*crc),
-        crc32c::crc32c_append(seed.0, body),
-    ) {
+    if u32::from_le_bytes(*crc) != crc32c::crc32c_append(seed.0, body) {
         return None;
     }
     let mut r = Reader(body);

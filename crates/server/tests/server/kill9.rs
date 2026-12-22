@@ -1,4 +1,4 @@
-//! I1 with the real program and `kill -9`.
+//! Nothing acknowledged is lost after `kill -9` of the real program.
 
 use crate::common::{Home, chunk};
 use std::sync::Arc;
@@ -13,7 +13,7 @@ fn body(n: u32) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i1_kill_9_loses_no_acknowledged_chunk() {
+async fn kill_9_loses_no_acknowledged_chunk() {
     let home = Home::new("");
     let next = Arc::new(AtomicU32::new(0));
     let mut stored: Vec<u32> = Vec::new();

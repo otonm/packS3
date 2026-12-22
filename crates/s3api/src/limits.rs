@@ -1,4 +1,4 @@
-//! Limits on memory and queue slots (invariant I9).
+//! Limits on memory and queue slots.
 
 use bytes::Bytes;
 use s3s::{S3Result, s3_error};

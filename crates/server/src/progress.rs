@@ -1,4 +1,4 @@
-//! Ends transfers that hardly move (invariant I9), and connections properly.
+//! Ends transfers that hardly move, and connections properly.
 
 use bytes::Bytes;
 use http_body::{Body, Frame, SizeHint};

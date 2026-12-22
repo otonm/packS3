@@ -1,4 +1,4 @@
-//! What PBS sends and what it needs back (sections 2.1 and 2.2 of the plan).
+//! What PBS sends and what it needs back.
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -307,7 +307,7 @@ async fn list_objects() {
     assert_eq!(unknown.expect(404).code(), "NoSuchBucket");
 }
 
-// Section 2.2 and the rules of section 8.1.
+// What PBS needs from the answers.
 
 #[tokio::test]
 async fn paging_continues_after_deleted_keys() {
@@ -368,7 +368,7 @@ async fn small_pages() {
 
 /// PBS sees the damage, moves the chunk away and uploads it again.
 #[tokio::test]
-async fn i7_a_corrupt_chunk_can_be_replaced() {
+async fn a_corrupt_chunk_can_be_replaced() {
     let s = Server::new();
     let (good, name) = (vec![7; 1000], chunk(1));
     s.put_new(&name, good.clone()).await.expect(200);
@@ -385,7 +385,7 @@ async fn i7_a_corrupt_chunk_can_be_replaced() {
 }
 
 #[tokio::test]
-async fn i7_damaged_metadata_is_an_error() {
+async fn damaged_metadata_is_an_error() {
     let s = Server::new();
     s.put("ds/index", vec![7; 1000]).await.expect(200);
     s.fs.damage(SEGMENT, 4096 + 600);
@@ -619,10 +619,10 @@ async fn a_read_only_store_still_serves_objects() {
     s.list(&[]).await.expect(200);
 }
 
-// Limits (I9).
+// Limits.
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i9_more_uploads_than_the_queue_holds_wait() {
+async fn more_uploads_than_the_queue_holds_wait() {
     let s = Arc::new(Server::new());
     let hold = s.fs.hold_syncs();
     let upload = |n| {
@@ -639,7 +639,7 @@ async fn i9_more_uploads_than_the_queue_holds_wait() {
 
 /// What a client that gave up has queued still takes a place.
 #[tokio::test(flavor = "multi_thread")]
-async fn i9_cancelled_uploads_do_not_overfill_the_queue() {
+async fn cancelled_uploads_do_not_overfill_the_queue() {
     let s = Arc::new(Server::new());
     let hold = s.fs.hold_syncs();
     let upload = |n| {
@@ -660,7 +660,7 @@ async fn i9_cancelled_uploads_do_not_overfill_the_queue() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn i9_uploads_wait_for_memory() {
+async fn uploads_wait_for_memory() {
     let s = Server::with_memory(10, 10);
     let body = Bytes::from("12345678");
     let (first, first_reply) = s.slow_put(&chunk(1), &body);
@@ -681,7 +681,7 @@ async fn i9_uploads_wait_for_memory() {
 
 /// The memory is in use until the client has taken everything.
 #[tokio::test]
-async fn i9_downloads_wait_for_memory() {
+async fn downloads_wait_for_memory() {
     let s = Server::with_memory(100, 10);
     s.put("ds/x", "12345678").await.expect(200);
     let get = || {
@@ -703,7 +703,7 @@ async fn i9_downloads_wait_for_memory() {
 
 /// Refused because of its announced length, before any of it is read.
 #[tokio::test]
-async fn i9_too_large_uploads_are_refused() {
+async fn too_large_uploads_are_refused() {
     let s = Server::new();
     let mut client = s.client.clone();
     client.announced_length = Some((256 << 20) + 1);

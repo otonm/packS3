@@ -15,8 +15,6 @@ mod deletelog;
 mod error;
 mod format;
 mod fsck;
-#[doc(hidden)]
-pub mod fuzzing;
 mod index;
 mod key;
 mod read;
