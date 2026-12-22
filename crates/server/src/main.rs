@@ -5,7 +5,7 @@ mod probe;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(name = "pbs-s3d", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

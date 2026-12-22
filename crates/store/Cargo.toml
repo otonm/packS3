@@ -11,3 +11,9 @@ workspace = true
 
 [dependencies]
 rustix.workspace = true
+crc32c.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
