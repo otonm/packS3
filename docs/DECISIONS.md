@@ -30,3 +30,18 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **Why:** the owner's decision; each round is a hard stop of a server in use. A share that ignores syncs would very likely lose the last seconds of data in a single round.
 - **Risk:** a rare failure that depends on timing could go unseen. Keep other backups until PBS has verified backups on this store for a while.
 - **Invariant:** none, but all of them rely on working syncs.
+
+## 2026-12-22: S3 requests that PBS never sends
+- **What:** conditions other than `If-None-Match: *` on uploads, any condition on copies, and `delimiter` in listings get 501. Presigned URLs and form signatures are switched off.
+- **Why:** ignoring a condition could overwrite data that the client wanted to keep. The rest is not needed.
+- **Invariant:** none.
+
+## 2026-12-22: continuation tokens are the last key in hex
+- **What:** the token of a listing page is the last key of the page, written in hex.
+- **Why:** it stays valid after that key is deleted, and keys can contain characters that XML cannot.
+- **Invariant:** none.
+
+## 2026-12-22: Boost licence allowed
+- **What:** `BSL-1.0` added to `deny.toml`. `s3s` needs it through `xxhash-rust`.
+- **Why:** it is as permissive as the licences already allowed.
+- **Invariant:** none.
