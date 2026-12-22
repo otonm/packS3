@@ -10,6 +10,10 @@ mod serve;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing::level_filters::LevelFilter;
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// The allocator of musl is slow with several threads.
 #[global_allocator]
@@ -60,16 +64,28 @@ fn main() -> anyhow::Result<()> {
             accept_missing_segments,
             log_level,
         } => {
-            tracing_subscriber::fmt()
-                .with_max_level(log_level)
-                .with_writer(std::io::stderr)
-                .with_ansi(false)
-                .init();
+            start_logging(log_level);
             serve::run(&config::Config::load(&config)?, accept_missing_segments)
         }
         Command::Healthcheck { port } => admin::healthcheck(port),
         Command::Probe(command) => probe::run(command),
     }
+}
+
+fn start_logging(level: LevelFilter) {
+    // s3s reports every refused request as an error, which would let anybody fill the log.
+    let s3s = if level >= LevelFilter::DEBUG {
+        level
+    } else {
+        LevelFilter::OFF
+    };
+    let filter = Targets::new().with_default(level).with_target("s3s", s3s);
+    let log = tracing_subscriber::fmt::layer()
+        .with_writer(std::io::stderr)
+        .with_ansi(false);
+    tracing_subscriber::registry()
+        .with(log.with_filter(filter))
+        .init();
 }
 
 /// The only place that writes to standard output.

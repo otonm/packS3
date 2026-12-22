@@ -11,6 +11,9 @@ pub(crate) fn store(error: StoreError) -> S3Error {
         StoreError::TooLarge => S3ErrorCode::EntityTooLarge,
         StoreError::Damaged | StoreError::Io(_) => S3ErrorCode::InternalError,
     };
+    if code == S3ErrorCode::InternalError {
+        tracing::error!(%error, "request failed");
+    }
     S3Error::with_source(code, Box::new(error))
 }
 
