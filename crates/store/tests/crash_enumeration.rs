@@ -53,8 +53,12 @@ fn enumerate(options: &Options, steps: &[Step]) {
         world.assert_no_rewrites();
         (world, changes)
     };
-    let (_, total) = run(None);
+    let (world, total) = run(None);
     assert!(total > 0);
+    if steps.iter().any(|step| matches!(step, Step::Compact(_))) {
+        let stats = world.engine.unwrap().reader().stats();
+        assert_eq!(stats.compactions, 1);
+    }
     for stop in 0..=total {
         let (world, _) = run(Some(stop));
         let World { fs, model, .. } = &world;
@@ -174,4 +178,54 @@ fn failed_log_writes() {
         put("a", "3"),
     ];
     enumerate(&options(), &steps);
+}
+
+/// I6: the copies are complete before their sources are given up, at every moment.
+#[test]
+fn i6_retiring_before_output_sync_loses_data() {
+    let steps = [
+        new_chunk(1, 9000),
+        new_chunk(2, 3000),
+        put("a", "1"),
+        new_chunk(3, 9000),
+        Step::Batch(vec![Do::Delete(vec![chunk(1)])]),
+        Step::Compact(100),
+        put("a", "2"),
+    ];
+    enumerate(&small(), &steps);
+}
+
+#[test]
+fn changes_during_compaction() {
+    let steps = [
+        put("a", "1"),
+        put("b", "1"),
+        new_chunk(1, 9000),
+        new_chunk(2, 9000),
+        Step::Batch(vec![Do::Delete(vec![chunk(1)])]),
+        // Both small records are copied, then change in a segment with a lower number.
+        Step::Compact(3),
+        put("a", "2"),
+        delete("b"),
+        Step::Compact(100),
+    ];
+    enumerate(&small(), &steps);
+}
+
+#[test]
+fn a_failed_compaction() {
+    for (op, n) in [(OpKind::Create, 1), (OpKind::Write, 3), (OpKind::Sync, 3)] {
+        let steps = [
+            put("a", "1"),
+            Step::Restart,
+            put("b", "1"),
+            Step::Restart,
+            Step::Fail(op, n, EIO),
+            Step::Compact(100),
+            put("a", "2"),
+            Step::Compact(100),
+            delete("b"),
+        ];
+        enumerate(&small(), &steps);
+    }
 }

@@ -52,6 +52,7 @@ fn any_step(faults: bool) -> impl Strategy<Value = Step> {
         1 => Just(Step::Restart),
         1 => Just(Step::Kill),
         1 => any::<u64>().prop_map(Step::PowerOff),
+        4 => (1..12_u8).prop_map(Step::Compact),
         if faults { 4 } else { 0 } => fault.prop_map(|(op, n, errno)| Step::Fail(op, n, errno)),
     ]
 }

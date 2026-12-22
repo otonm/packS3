@@ -10,6 +10,7 @@
 )]
 
 mod commit;
+mod compact;
 mod deletelog;
 mod error;
 mod format;

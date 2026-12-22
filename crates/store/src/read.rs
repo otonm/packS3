@@ -39,6 +39,8 @@ pub struct Stats {
     pub commit_time: Duration,
     /// Part of it spent waiting for new records to reach the disk.
     pub sync_time: Duration,
+    /// Finished compactions.
+    pub compactions: u64,
     /// Segments that hold records.
     pub segments: u64,
     /// Their size.

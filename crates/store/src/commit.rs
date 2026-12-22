@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Failed batches in a row after which the store becomes read-only.
 const MAX_FAILED_BATCHES: u32 = 3;
@@ -32,6 +32,12 @@ pub struct Options {
     /// Start although segments or the delete log are missing. The missing segments are given up
     /// for good: if their disk comes back later, the files are removed.
     pub accept_missing: bool,
+    /// Whether [`crate::Store`] compacts by itself.
+    pub compaction: bool,
+    /// How long there must be no changes before compaction goes on.
+    pub compaction_idle: Duration,
+    /// Bytes per second that compaction copies at most.
+    pub compaction_rate: u64,
 }
 
 impl Default for Options {
@@ -42,6 +48,9 @@ impl Default for Options {
             log_bytes: 64 << 20,
             load_threads: 8,
             accept_missing: false,
+            compaction: true,
+            compaction_idle: Duration::from_mins(1),
+            compaction_rate: 40 << 20,
         }
     }
 }

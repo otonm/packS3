@@ -86,6 +86,8 @@ pub(crate) enum Step {
     PowerOff(u64),
     /// The nth operation of a kind from now fails.
     Fail(OpKind, u64, i32),
+    /// Up to this many steps of compaction.
+    Compact(u8),
 }
 
 /// A store and its model.
@@ -146,6 +148,15 @@ impl World {
                 self.open();
             }
             Step::Fail(op, n, errno) => self.fs.fail_nth(*op, *n, *errno),
+            Step::Compact(steps) => {
+                if let Some(engine) = &mut self.engine {
+                    // The last step is the one that finds nothing to do.
+                    let _ = (0..*steps).any(|_| engine.compact().is_none());
+                    if self.fs.is_running() {
+                        self.model.check(engine, false, "after compaction");
+                    }
+                }
+            }
         }
     }
 
