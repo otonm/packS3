@@ -1,6 +1,6 @@
 # pbs-s3d: design (trimmed engine)
 
-Status: **awaiting owner approval**. Date: 2026-12-22.
+Status: **approved by the owner**. Date: 2026-12-22.
 
 `PLAN.md` is the base specification. This document changes parts of it. **Where the two differ, this document wins**; anything not mentioned here stays as `PLAN.md` has it. Section numbers such as "P7.4" refer to `PLAN.md`.
 
@@ -146,7 +146,7 @@ Nothing is installed on the development machine. All `cargo` commands run in Doc
 - The M7 client test uses a separate Debian trixie container. The release image is `FROM scratch` (P8.7).
 - The machine has 2 cores, 8 GB of memory and 12 GB of free disk. Run the short checks locally. Run fuzzing, mutation testing and the 200,000-case model test as scheduled GitHub Actions jobs *(proposed)*.
 
-**Needed first:** the owner's user must be able to use Docker; at present the socket refuses access.
+The `dev` script uses `sudo docker` when the Docker socket is not accessible.
 
 ## 9. Known limits
 
