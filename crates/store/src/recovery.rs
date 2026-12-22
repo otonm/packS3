@@ -204,6 +204,12 @@ impl<V: Vfs> Engine<V> {
             incomplete: loaded.incomplete,
             size: loaded.size,
             dead: dead.iter().copied().collect(),
+            record_bytes: loaded
+                .records
+                .iter()
+                .filter(|record| dead.contains(&record.offset))
+                .map(|record| record_bytes(&record.key, record.payload_len))
+                .sum(),
             ..Segment::default()
         };
         self.segments.insert(id, info);

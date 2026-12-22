@@ -1,5 +1,6 @@
 //! The only code that changes a store. See sections 5.1 and 5.5 of the design.
 
+use crate::compact::Compaction;
 use crate::deletelog::{self, Entry, LogFile, encode_blocks};
 use crate::error::StoreError;
 use crate::format::{BLOCK, Kind, MAX_PAYLOAD, Record, Seed, SegmentHeader, align};
@@ -124,6 +125,8 @@ pub(crate) struct Segment {
     /// See [`segment::Loaded::incomplete`].
     pub(crate) incomplete: bool,
     pub(crate) size: u64,
+    /// Size of all its records.
+    pub(crate) record_bytes: u64,
     pub(crate) live_records: u64,
     pub(crate) live_bytes: u64,
     /// Offsets of dead records.
@@ -131,13 +134,13 @@ pub(crate) struct Segment {
 }
 
 /// The segment that records are added to.
-struct Active<F> {
-    id: u64,
-    file: F,
-    seed: Seed,
-    end: u64,
-    batch: u32,
-    records: Vec<Record>,
+pub(crate) struct Active<F> {
+    pub(crate) id: u64,
+    pub(crate) file: F,
+    pub(crate) seed: Seed,
+    pub(crate) end: u64,
+    pub(crate) batch: u32,
+    pub(crate) records: Vec<Record>,
 }
 
 /// A record to write.
@@ -213,6 +216,9 @@ pub struct Engine<V: Vfs> {
     pub(crate) log_sequence: u64,
     rotate_at: u64,
     failed_batches: u32,
+    pub(crate) compaction: Option<Compaction<V::File>>,
+    /// See [`Self::wants_compaction`].
+    pub(crate) may_compact: bool,
     /// Holds the lock on the store.
     _identity: V::File,
 }
@@ -233,6 +239,8 @@ impl<V: Vfs> Engine<V> {
             next_generation: 1,
             log_sequence: 0,
             failed_batches: 0,
+            compaction: None,
+            may_compact: true,
             _identity: identity,
         }
     }
@@ -291,6 +299,7 @@ impl<V: Vfs> Engine<V> {
             stats.commit_time = stats.commit_time.saturating_add(start.elapsed());
         }
         self.count_segments();
+        self.may_compact = true;
     }
 
     /// Updates the numbers about segments.
@@ -416,7 +425,13 @@ impl<V: Vfs> Engine<V> {
                 if let Some(full) = full {
                     self.seal(&full);
                 }
-                self.create_segment()?
+                let active = self.create_segment(Kind::Normal)?;
+                let info = Segment {
+                    size: BLOCK_U64,
+                    ..Segment::default()
+                };
+                self.segments.insert(active.id, info);
+                active
             }
         };
 
@@ -501,16 +516,17 @@ impl<V: Vfs> Engine<V> {
         if let Some(info) = self.segments.get_mut(&segment) {
             info.live_records = info.live_records.saturating_add(1);
             info.live_bytes = info.live_bytes.saturating_add(bytes);
+            info.record_bytes = info.record_bytes.saturating_add(bytes);
         }
     }
 
-    fn create_segment(&mut self) -> io::Result<Active<V::File>> {
+    pub(crate) fn create_segment(&mut self, kind: Kind) -> io::Result<Active<V::File>> {
         let id = self.next_id;
         self.next_id = id.saturating_add(1);
         let header = SegmentHeader {
             id,
             uuid: self.shared.uuid,
-            kind: Kind::Normal,
+            kind,
             created: unix_time(),
         };
         let file = match segment::create(&self.shared.vfs, &header) {
@@ -526,11 +542,6 @@ impl<V: Vfs> Engine<V> {
         };
         // Records the new id floor, so that a missing segment is noticed later.
         self.append_log(&[])?;
-        let info = Segment {
-            size: BLOCK_U64,
-            ..Segment::default()
-        };
-        self.segments.insert(id, info);
         Ok(Active {
             id,
             file,
@@ -662,8 +673,14 @@ impl<V: Vfs> Engine<V> {
         if self.shared.is_read_only() {
             return;
         }
+        // A source must stay until the output is finished or retired itself.
+        let compacting = |id| {
+            let running = self.compaction.as_ref();
+            running.is_some_and(|running| running.sources.contains(id))
+        };
         let is_dead = |info: &Segment| info.closed && !info.incomplete && info.live_records == 0;
-        let dead = self.segments.iter().filter(|(_, info)| is_dead(info));
+        let dead = self.segments.iter();
+        let dead = dead.filter(|(id, info)| is_dead(info) && !compacting(id));
         let dead: Vec<u64> = dead.map(|(id, _)| *id).collect();
         if !dead.is_empty() && self.retire(&dead).is_err() {
             return;
@@ -722,7 +739,7 @@ fn len_u32(body: &Bytes) -> u32 {
 }
 
 /// Zeros from `end` to the next multiple of `unit`.
-fn padding(end: u64, unit: u64) -> &'static [u8] {
+pub(crate) fn padding(end: u64, unit: u64) -> &'static [u8] {
     let len = align(end, unit).saturating_sub(end);
     ZEROS
         .get(..usize::try_from(len).unwrap_or(BLOCK))

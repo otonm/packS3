@@ -5,8 +5,9 @@ use crate::error::{OpenError, StoreError};
 use crate::read::Reader;
 use crate::vfs::Vfs;
 use parking_lot::Mutex;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Operations that can wait for the committer.
 pub const QUEUE_LEN: usize = 256;
@@ -76,9 +77,33 @@ fn commit_loop<V: Vfs>(mut engine: Engine<V>, queue: &Receiver<Op>) {
         Op::Put { body, .. } => body.len(),
         Op::Delete { .. } => 0,
     };
+    let (idle, rate) = (
+        engine.options.compaction_idle,
+        engine.options.compaction_rate,
+    );
     let mut next = None;
-    // Blocks without a timeout, so that an idle store does nothing at all.
-    while let Some(first) = next.take().or_else(|| queue.recv().ok()) {
+    let mut wait = idle;
+    loop {
+        let received = if let Some(op) = next.take() {
+            Ok(op)
+        } else if engine.options.compaction && engine.wants_compaction() {
+            queue.recv_timeout(wait)
+        } else {
+            // Without a timeout, so that an idle store does nothing at all.
+            queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        let first = match received {
+            Ok(op) => op,
+            Err(RecvTimeoutError::Timeout) => {
+                let start = Instant::now();
+                let copied = engine.compact().unwrap_or(0);
+                let millis = copied.saturating_mul(1000).checked_div(rate).unwrap_or(0);
+                wait = Duration::from_millis(millis).saturating_sub(start.elapsed());
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        wait = idle;
         let mut total = bytes(&first);
         let mut batch = vec![first];
         while batch.len() < BATCH_OPS {

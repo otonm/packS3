@@ -175,6 +175,13 @@ fn read_trailer(file: &impl VfsFile, seed: Seed, size: u64) -> Option<Trailer> {
     Trailer::decode(&block, seed)
 }
 
+/// The records of a segment according to its footer, if there is one and it is intact.
+pub(crate) fn sealed_records(file: &impl VfsFile, seed: Seed) -> io::Result<Option<Vec<Record>>> {
+    let size = file.len()?;
+    let trailer = read_trailer(file, seed, size);
+    Ok(trailer.and_then(|trailer| read_footer(file, seed, size, &trailer)))
+}
+
 /// The records of a sealed segment, if the footer is intact.
 fn read_footer(
     file: &impl VfsFile,

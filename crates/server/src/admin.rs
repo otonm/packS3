@@ -92,6 +92,7 @@ fn metrics(reader: &Reader<RealFs>, requests: &Requests) -> String {
     add("commit_seconds_total", "counter", &commit);
     let sync = stats.sync_time.as_secs_f64();
     add("sync_seconds_total", "counter", &sync);
+    add("compactions_total", "counter", &stats.compactions);
     add("objects", "gauge", &reader.object_count());
     add("segments", "gauge", &stats.segments);
     add("segment_bytes", "gauge", &stats.segment_bytes);

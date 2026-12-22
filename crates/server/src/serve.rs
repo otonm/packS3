@@ -46,6 +46,9 @@ pub(crate) fn run(config: &Config, accept_missing: bool) -> anyhow::Result<()> {
 
     let options = store::Options {
         accept_missing,
+        compaction: config.compaction.enabled,
+        compaction_idle: config.compaction.idle,
+        compaction_rate: u64::try_from(config.compaction.rate)?,
         ..store::Options::default()
     };
     let store = Store::open(RealFs::new(&config.data_dir), options)

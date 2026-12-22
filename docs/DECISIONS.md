@@ -70,3 +70,18 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **What:** requests are counted by HTTP method and status, not by S3 operation. Batch figures are totals.
 - **Why:** `s3s` does not tell which operation it ran. Averages follow from the totals.
 - **Invariant:** none.
+
+## 2026-12-22: compaction runs on the committer's thread
+- **What:** no second thread. The committer copies one record at a time while no changes arrive. Settings: `enabled`, `rate = "40MiB"` (per second) and `idle = 60` (seconds without changes).
+- **Why:** nothing can change while a record is copied, so there is nothing to coordinate. An upload waits for one record at most, or for a sync of up to 32 MiB.
+- **Invariant:** I6. After a failed or useless attempt it waits for the next change, so an idle store is not touched (I10).
+
+## 2026-12-22: what counts as dead or small
+- **What:** a segment is mostly dead, or small (below 256 MiB), by the size of its records without padding, header and footer. Only segments with an intact footer are compacted.
+- **Why:** with file sizes, a segment with a few tiny objects would count as mostly dead for ever and be copied again and again.
+- **Invariant:** I6. If the footer lists fewer live records than the index has, the segment is left alone.
+
+## 2026-12-22: 64 KiB read buffer for each connection
+- **What:** hyper's default of about 400 KiB is lowered.
+- **Why:** these buffers come on top of `upload_memory`. A test with 200 uploads grew by 81 MiB with a limit of 16 MiB. Now it grows by about 20 MiB.
+- **Invariant:** I9.

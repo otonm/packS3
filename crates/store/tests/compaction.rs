@@ -28,10 +28,10 @@ fn compact_all(engine: &mut Engine<SimFs>) {
 /// Segment 1 has chunk 1 (40,000 bytes, deleted), chunk 2 and `a`. Segment 2 has chunk 3.
 fn mostly_dead(fs: &SimFs) -> Engine<SimFs> {
     let mut engine = open(fs);
-    put_new(&mut engine, &chunk(1), &[1; 40_000]);
+    put_new(&mut engine, &chunk(1), &vec![1; 40_000]);
     put_new(&mut engine, &chunk(2), &[2; 6000]);
     put(&mut engine, &key("a"), b"one");
-    put_new(&mut engine, &chunk(3), &[3; 40_000]);
+    put_new(&mut engine, &chunk(3), &vec![3; 40_000]);
     assert_eq!(delete(&mut engine, &chunk(1)), Done::Deleted);
     assert_eq!(fs.names("segments").len(), 2);
     engine
@@ -40,7 +40,7 @@ fn mostly_dead(fs: &SimFs) -> Engine<SimFs> {
 fn assert_mostly_dead_content(engine: &Engine<SimFs>) {
     assert_eq!(get(engine, &chunk(1)), None);
     assert_eq!(get(engine, &chunk(2)).unwrap(), [2; 6000]);
-    assert_eq!(get(engine, &chunk(3)).unwrap(), [3; 40_000]);
+    assert_eq!(get(engine, &chunk(3)).unwrap(), vec![3; 40_000]);
     assert_eq!(get(engine, &key("a")).unwrap(), b"one");
 }
 
@@ -102,8 +102,8 @@ fn an_output_does_not_exceed_the_limits() {
     let fs = new_store(1);
     let mut engine = open(&fs);
     for n in 1..=4 {
-        put_new(&mut engine, &chunk(n), &[n; 20_000]);
-        put_new(&mut engine, &chunk(n + 100), &[n; 30_000]);
+        put_new(&mut engine, &chunk(n), &vec![n; 20_000]);
+        put_new(&mut engine, &chunk(n + 100), &vec![n; 30_000]);
     }
     engine.close();
     let mut engine = open(&fs);
@@ -117,7 +117,7 @@ fn an_output_does_not_exceed_the_limits() {
     });
     assert!(largest.max().unwrap() <= (64 + 12) << 10);
     for n in 1..=4 {
-        assert_eq!(get(&engine, &chunk(n)).unwrap(), [n; 20_000]);
+        assert_eq!(get(&engine, &chunk(n)).unwrap(), vec![n; 20_000]);
     }
 }
 
@@ -133,9 +133,9 @@ fn nothing_happens_without_a_reason() {
     // Less than half dead.
     let fs = new_store(1);
     let mut engine = open(&fs);
-    put_new(&mut engine, &chunk(1), &[1; 20_000]);
-    put_new(&mut engine, &chunk(2), &[2; 30_000]);
-    put_new(&mut engine, &chunk(3), &[3; 30_000]);
+    put_new(&mut engine, &chunk(1), &vec![1; 20_000]);
+    put_new(&mut engine, &chunk(2), &vec![2; 30_000]);
+    put_new(&mut engine, &chunk(3), &vec![3; 30_000]);
     delete(&mut engine, &chunk(1));
     let before = fs.total_ops();
     assert!(engine.wants_compaction());
@@ -144,7 +144,7 @@ fn nothing_happens_without_a_reason() {
     // The segment in use, although it is mostly dead.
     let fs = new_store(1);
     let mut engine = open(&fs);
-    put_new(&mut engine, &chunk(1), &[1; 20_000]);
+    put_new(&mut engine, &chunk(1), &vec![1; 20_000]);
     put_new(&mut engine, &chunk(2), &[2; 100]);
     delete(&mut engine, &chunk(1));
     assert_eq!(engine.compact(), None);
@@ -174,8 +174,8 @@ fn changes_during_compaction_win() {
     put(&mut engine, &key("replaced"), b"old");
     put(&mut engine, &key("deleted"), b"old");
     put(&mut engine, &key("kept"), b"old");
-    put_new(&mut engine, &chunk(1), &[1; 40_000]);
-    put_new(&mut engine, &chunk(2), &[2; 40_000]);
+    put_new(&mut engine, &chunk(1), &vec![1; 40_000]);
+    put_new(&mut engine, &chunk(2), &vec![2; 40_000]);
     delete(&mut engine, &chunk(1));
     // Choosing, then the first two records. The third changes before it is copied.
     for _ in 0..3 {
@@ -328,11 +328,14 @@ fn an_unfinished_output_is_discarded_at_the_next_start() {
     assert_eq!(fs.names("segments").len(), 3);
     drop(engine);
     let mut engine = open(&fs);
-    assert_eq!(fs.names("segments"), ["0000000001.seg", "0000000002.seg"]);
+    let output = "0000000003.seg".to_owned();
+    assert!(!fs.names("segments").contains(&output));
     assert_mostly_dead_content(&engine);
     compact_all(&mut engine);
-    // I5: number 3 is not used again.
-    assert_eq!(fs.names("segments"), ["0000000004.seg"]);
+    assert_eq!(engine.reader().stats().compactions, 1);
+    // I5: its number is not used again.
+    assert!(!fs.names("segments").contains(&output));
+    assert_mostly_dead_content(&engine);
 }
 
 #[test]

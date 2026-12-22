@@ -57,6 +57,7 @@ fn serve_refuses_unsafe_or_wrong_setups() {
     }
     refused(&Home::empty("typo = 1"), "typo");
     refused(&Home::empty("upload_memory = \"much\""), "upload_memory");
+    refused(&Home::empty("[compaction]\nrate = \"0MiB\""), "rate");
     // The data directory stays empty until `init`.
     let home = Home::new("");
     std::fs::rename(home.path("data"), home.path("away")).unwrap();
@@ -132,6 +133,7 @@ async fn health_and_metrics() {
         "pbs_s3d_batches_total 1",
         "pbs_s3d_operations_total 1",
         "pbs_s3d_damaged_reads_total 0",
+        "pbs_s3d_compactions_total 0",
         "pbs_s3d_read_only 0",
     ] {
         assert!(metrics.lines().any(|l| l == line), "{line}: {metrics}");
@@ -147,6 +149,32 @@ async fn health_and_metrics() {
     server.terminate();
     server.wait();
     assert!(!healthy());
+}
+
+#[tokio::test]
+async fn small_segments_are_merged_unless_switched_off() {
+    for enabled in [false, true] {
+        let lines = format!("[compaction]\nenabled = {enabled}\nrate = \"1MiB\"\nidle = 1");
+        let home = Home::new(&lines);
+        for n in 1..=2 {
+            let mut server = home.start();
+            let mut connection = server.connect().await;
+            connection.put(&chunk(n), "data").await.unwrap();
+            server.terminate();
+            assert!(server.wait().success());
+        }
+        let server = home.start();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let metrics = server.admin("/metrics").await.1;
+        let line = format!("pbs_s3d_compactions_total {}", u8::from(enabled));
+        assert!(metrics.lines().any(|l| l == line), "{line}: {metrics}");
+        let segments = std::fs::read_dir(home.path("data/segments")).unwrap();
+        assert_eq!(segments.count(), if enabled { 1 } else { 2 });
+        let mut connection = server.connect().await;
+        for n in 1..=2 {
+            assert_eq!(connection.get(&chunk(n)).await.body, "data");
+        }
+    }
 }
 
 /// I10: an idle server lets the disks sleep.

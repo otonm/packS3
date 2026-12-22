@@ -26,6 +26,31 @@ pub(crate) struct Config {
     pub(crate) tls_key: PathBuf,
     #[serde(default)]
     pub(crate) limits: Limits,
+    #[serde(default)]
+    pub(crate) compaction: Compaction,
+}
+
+/// How space is taken back from old segments.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Compaction {
+    pub(crate) enabled: bool,
+    /// Bytes per second.
+    #[serde(deserialize_with = "size")]
+    pub(crate) rate: usize,
+    /// Time without changes after which it starts.
+    #[serde(deserialize_with = "seconds")]
+    pub(crate) idle: Duration,
+}
+
+impl Default for Compaction {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rate: 40 << 20,
+            idle: Duration::from_mins(1),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -212,20 +212,35 @@ fn changes_during_compaction() {
     enumerate(&small(), &steps);
 }
 
+/// The `n`th operation of a kind fails during the first compaction. The second one succeeds.
+fn failed_compaction(op: OpKind, n: u64) {
+    let steps = [
+        put("a", "1"),
+        Step::Restart,
+        put("b", "1"),
+        Step::Restart,
+        put("c", "1"),
+        Step::Restart,
+        Step::Fail(op, n, EIO),
+        Step::Compact(100),
+        put("a", "2"),
+        Step::Compact(100),
+        delete("b"),
+    ];
+    enumerate(&small(), &steps);
+}
+
 #[test]
-fn a_failed_compaction() {
-    for (op, n) in [(OpKind::Create, 1), (OpKind::Write, 3), (OpKind::Sync, 3)] {
-        let steps = [
-            put("a", "1"),
-            Step::Restart,
-            put("b", "1"),
-            Step::Restart,
-            Step::Fail(op, n, EIO),
-            Step::Compact(100),
-            put("a", "2"),
-            Step::Compact(100),
-            delete("b"),
-        ];
-        enumerate(&small(), &steps);
-    }
+fn compaction_without_output() {
+    failed_compaction(OpKind::Create, 1);
+}
+
+#[test]
+fn compaction_with_a_failed_write() {
+    failed_compaction(OpKind::Write, 3);
+}
+
+#[test]
+fn compaction_with_a_failed_sync() {
+    failed_compaction(OpKind::Sync, 3);
 }
