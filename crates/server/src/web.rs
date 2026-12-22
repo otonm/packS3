@@ -1,7 +1,7 @@
 //! The web page: keys for PBS, statistics and settings. There is no login.
 
 use crate::config::{self, Config, Settings};
-use crate::init::fingerprint;
+use crate::init::{fingerprint, replace_certificate};
 use anyhow::Context;
 use bytes::Bytes;
 use http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN};
@@ -12,6 +12,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::convert::Infallible;
 use std::net::IpAddr;
@@ -22,8 +23,10 @@ use store::{Reader, RealFs};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, Semaphore};
 use tokio::time::{sleep, timeout};
-use tokio_rustls::rustls::pki_types::CertificateDer;
+use tokio_rustls::rustls::client::verify_server_name;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
+use tokio_rustls::rustls::server::ParsedCertificate;
 
 const PAGE: &str = include_str!("web.html");
 const CONNECTIONS: usize = 32;
@@ -45,7 +48,9 @@ pub(crate) struct Web {
     settings: Settings,
     port: u16,
     buckets: Vec<s3api::Bucket>,
-    fingerprint: String,
+    /// Paths of the certificate and its private key.
+    tls: (PathBuf, PathBuf),
+    certificate: CertificateDer<'static>,
     started: Instant,
     reader: Reader<RealFs>,
     /// Tells the server to start again with new settings.
@@ -67,7 +72,8 @@ impl Web {
             settings: Settings::of(config),
             port,
             buckets,
-            fingerprint: fingerprint(&cert),
+            tls: (config.tls_cert.clone(), config.tls_key.clone()),
+            certificate: cert,
             started: Instant::now(),
             reader,
             restart: Notify::new(),
@@ -112,17 +118,38 @@ impl Web {
             (&Method::GET, "/") => answer(StatusCode::OK, "text/html; charset=utf-8", PAGE),
             (&Method::GET, "/api/state") => {
                 // Counting takes some milliseconds if there are millions of chunks.
-                match tokio::task::spawn_blocking(move || self.state()).await {
+                let host = host_name(request.headers());
+                match tokio::task::spawn_blocking(move || self.state(&host)).await {
                     Ok(state) => answer(StatusCode::OK, "application/json", state),
                     Err(_) => answer(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", ""),
                 }
             }
-            (&Method::POST, "/api/settings") => self.save(request).await,
+            (&Method::GET, "/cert.pem") => match std::fs::read(&self.tls.0) {
+                Ok(pem) => answer(StatusCode::OK, "application/x-pem-file", pem),
+                Err(_) => answer(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", ""),
+            },
+            (&Method::POST, "/api/settings") => {
+                let save = |settings: Settings| config::save(&self.config_file, &settings);
+                self.change(request, save).await
+            }
+            (&Method::POST, "/api/certificate") => {
+                let (cert, key) = &self.tls;
+                let replace = |names| replace_certificate(cert, key, names);
+                self.change(request, replace).await
+            }
             _ => answer(StatusCode::NOT_FOUND, "text/plain", ""),
         }
     }
 
-    fn state(&self) -> String {
+    /// Whether a client that checks the certificate can connect to this name or address.
+    fn certificate_fits(&self, host: &str) -> bool {
+        let Ok(cert) = ParsedCertificate::try_from(&self.certificate) else {
+            return false;
+        };
+        ServerName::try_from(host).is_ok_and(|name| verify_server_name(&cert, &name).is_ok())
+    }
+
+    fn state(&self, host: &str) -> String {
         let stats = self.reader.stats();
         let usage: Vec<_> = self.reader.usage().iter().map(|bucket| {
             let datastores: Vec<_> = bucket.datastores.iter().map(|datastore| {
@@ -143,7 +170,8 @@ impl Web {
         json!({
             "port": self.port,
             "keys": keys.collect::<Vec<_>>(),
-            "fingerprint": self.fingerprint,
+            "fingerprint": fingerprint(&self.certificate),
+            "certificate_fits": self.certificate_fits(host),
             "uptime": self.started.elapsed().as_secs(),
             "read_only": self.reader.is_read_only(),
             "damaged_reads": self.reader.damaged_reads(),
@@ -157,7 +185,12 @@ impl Web {
         .to_string()
     }
 
-    async fn save(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
+    /// Changes a file as the request says, then starts the server again.
+    async fn change<T: DeserializeOwned>(
+        &self,
+        request: Request<Incoming>,
+        change: impl FnOnce(T) -> anyhow::Result<()>,
+    ) -> Response<Full<Bytes>> {
         if !is_own_page(request.headers()) {
             return answer(StatusCode::FORBIDDEN, "text/plain", "refused\n");
         }
@@ -166,14 +199,14 @@ impl Web {
             Ok(body) => body.to_bytes(),
             Err(error) => return refuse(error.to_string()),
         };
-        let settings: Settings = match serde_json::from_slice(&body) {
-            Ok(settings) => settings,
+        let wanted = match serde_json::from_slice(&body) {
+            Ok(wanted) => wanted,
             Err(error) => return refuse(error.to_string()),
         };
-        if let Err(error) = config::save(&self.config_file, &settings) {
+        if let Err(error) = change(wanted) {
             return refuse(format!("{error:#}"));
         }
-        tracing::info!("settings changed on the web page");
+        tracing::info!("settings or certificate changed on the web page");
         self.restart.notify_one();
         answer(StatusCode::OK, "text/plain", "")
     }
@@ -196,9 +229,8 @@ fn header(headers: &HeaderMap, name: http::HeaderName) -> &str {
     value.unwrap_or_default()
 }
 
-/// Whether the page was opened by address or by a local name. The owner of any other name could
-/// point it at this machine, and then read the keys with a website of theirs.
-fn is_local(headers: &HeaderMap) -> bool {
+/// The name or address that the page was opened with.
+fn host_name(headers: &HeaderMap) -> String {
     let host = header(headers, HOST).to_ascii_lowercase();
     let name = match host.rsplit_once(':') {
         Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
@@ -207,7 +239,14 @@ fn is_local(headers: &HeaderMap) -> bool {
     let address = name
         .strip_prefix('[')
         .and_then(|name| name.strip_suffix(']'));
-    address.unwrap_or(name).parse::<IpAddr>().is_ok()
+    address.unwrap_or(name).to_owned()
+}
+
+/// Whether the page was opened by address or by a local name. The owner of any other name could
+/// point it at this machine, and then read the keys with a website of theirs.
+fn is_local(headers: &HeaderMap) -> bool {
+    let name = host_name(headers);
+    name.parse::<IpAddr>().is_ok()
         || (!name.is_empty() && !name.contains('.'))
         || LOCAL.iter().any(|ending| name.ends_with(ending))
 }

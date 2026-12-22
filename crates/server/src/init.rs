@@ -12,10 +12,13 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{RealFs, Vfs, create_store};
-use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 
+/// Most names in a certificate.
+const MAX_NAMES: usize = 32;
 const DIRS: [&str; 2] = ["segments", "deletes"];
+const ONE_DAY: Duration = Duration::from_hours(24);
 const TEN_YEARS: Duration = Duration::from_hours(24 * 3652);
 
 /// Loads the configuration for the server, and creates what a first start needs.
@@ -102,20 +105,46 @@ fn create_files(config: &Config) -> anyhow::Result<()> {
     Credentials::default().complete(&config.credentials_file, &config.buckets)?;
 
     let key = rcgen::KeyPair::generate()?;
-    // PBS checks the fingerprint, not the name.
-    let mut params = rcgen::CertificateParams::new(vec!["pbs-s3d".into()])?;
-    let now = SystemTime::now();
-    params.not_before = now.into();
-    params.not_after = now.checked_add(TEN_YEARS).context("wrong clock")?.into();
-    let certificate = params.self_signed(&key)?;
+    // PBS checks the fingerprint, not the name. The address is not known here.
+    let certificate = certificate(vec!["pbs-s3d".into()], &key)?;
     write_new(&config.tls_key, &key.serialize_pem(), 0o600)?;
-    write_new(&config.tls_cert, &certificate.pem(), 0o644)?;
+    write_new(&config.tls_cert, &certificate, 0o644)?;
 
     let fs = RealFs::new(data);
     fs.sync_dir(Path::new(""))?;
-    let created = now.duration_since(UNIX_EPOCH)?.as_secs();
+    let created = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     create_store(&fs, random()?, created)?;
     Ok(())
+}
+
+/// Issues a certificate for these names and addresses.
+fn certificate(names: Vec<String>, key: &rcgen::KeyPair) -> anyhow::Result<String> {
+    let mut params = rcgen::CertificateParams::new(names)?;
+    let now = SystemTime::now();
+    // The clock of a client can be behind.
+    let (start, end) = (now.checked_sub(ONE_DAY), now.checked_add(TEN_YEARS));
+    params.not_before = start.context("wrong clock")?.into();
+    params.not_after = end.context("wrong clock")?.into();
+    Ok(params.self_signed(key)?.pem())
+}
+
+/// Replaces the certificate. The private key stays, so that the two files always fit together.
+pub(crate) fn replace_certificate(
+    cert: &Path,
+    key: &Path,
+    names: Vec<String>,
+) -> anyhow::Result<()> {
+    ensure!(
+        (1..=MAX_NAMES).contains(&names.len()),
+        "enter 1 to {MAX_NAMES} names or addresses"
+    );
+    for name in &names {
+        let valid = ServerName::try_from(name.as_str()).is_ok();
+        ensure!(valid, "{name:?} is not a valid name or address");
+    }
+    let key = std::fs::read_to_string(key).with_context(|| key.display().to_string())?;
+    let key = rcgen::KeyPair::from_pem(&key)?;
+    config::write(cert, &certificate(names, &key)?, 0o644)
 }
 
 fn write_new(path: &Path, text: &str, mode: u32) -> anyhow::Result<()> {

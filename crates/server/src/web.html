@@ -16,6 +16,8 @@ main{max-width:1180px;margin:auto;padding:22px 20px 110px}
 section{background:var(--card);margin-bottom:20px;border:1px solid var(--line)}
 h2{font-size:17px;padding:11px 18px;background:var(--head)}
 section>div,form{padding:8px 18px 14px}
+#form{padding-bottom:0}#cert{padding-top:0}#cert details{border:0}#cert p{padding-bottom:12px}
+a{color:var(--a);font-weight:700}
 .alert{color:var(--bad);font-weight:700;padding:14px 18px;margin-bottom:20px;border:1px solid var(--bad);background:var(--card)}
 button{font:inherit;font-weight:700;min-height:36px;padding:0 14px;cursor:pointer;white-space:nowrap;background:none;border:1px solid var(--a);color:var(--a);border-radius:4px}
 button:hover:enabled,.main{background:linear-gradient(90deg,#c71f1f,#c9450c);color:#fff;border-color:transparent}
@@ -58,7 +60,7 @@ input[type=number]{width:110px}
 [role=switch]:checked{background:var(--a)}
 [role=switch]:checked::after{left:23px}
 #names li{display:flex;justify-content:space-between;align-items:center;padding:3px 0}
-#error,#name-error{color:var(--bad)}
+#error,#name-error,#cert-error{color:var(--bad)}
 .save{position:fixed;inset:auto 0 0;padding:12px 20px;background:#1c1b1b;color:#f2f2f2;border-top:1px solid #444;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:center}
 .save #discard{color:#f2f2f2;border-color:#f2f2f2}
 .save #error{color:#ff9b9b}
@@ -85,7 +87,11 @@ input[type=number]{width:110px}
 <div class="field"><label for="rate">Speed limit<small>So that other work on the array stays fast</small></label><div class="in"><input type="number" id="rate" min="1" max="100000" required>MiB per second</div></div>
 <div class="field"><label for="idle">Start after<small>Time without uploads</small></label><div class="in"><input type="number" id="idle" min="1" max="4294967295" required>seconds</div></div></details>
 <div class="save" id="save" hidden><span id="error" role="alert"></span><span id="hint">Saving restarts the server. Running backups are interrupted.</span><button type="button" id="discard">Discard</button><button class="main" id="submit">Save and restart</button></div>
-</form></section>
+</form>
+<form id="cert"><details><summary>Certificate <span id="sum-cert"></span></summary>
+<div class="field"><p><b>Current certificate</b><small>Home Assistant needs this file, because it checks the certificate</small></p><div><a href="/cert.pem" download="pbs-s3d.pem">Download</a></div></div>
+<div class="field"><label for="hosts">Create a new one for<small>Addresses and names of this server, with commas between them</small></label><div class="in"><input type="text" id="hosts" required><button id="create">Create and restart</button></div></div>
+<p>A new certificate has a new fingerprint. PBS and Home Assistant cannot connect until you enter the new fingerprint in PBS and copy the new file to Home Assistant.</p><p id="cert-error" role="alert"></p></details></form></section>
 </main>
 <script>
 "use strict";
@@ -233,6 +239,9 @@ function showNames() {
 
 function showSettings() {
   names = [...state.settings.buckets];
+  const host = location.hostname.replace(/^\[|\]$/g, "");
+  $("sum-cert").textContent = `${state.certificate_fits ? "Valid" : "Not valid"} for ${host}`;
+  $("hosts").value = host;
   $("region").value = state.settings.region;
   $("compaction").checked = state.settings.compaction;
   for (const id of NUMBERS) $(id).value = state.settings[id];
@@ -259,6 +268,41 @@ async function load() {
   state = await reply.json();
 }
 
+// Waits until the server is back and `done` is true.
+async function restarted(done) {
+  $("status").textContent = "Restarting";
+  for (let tries = 0; ; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      await load();
+      if (done()) break;
+    } catch { /* not back yet */ }
+    if (tries > 90) throw new Error("The server did not come back. Look at the container's log.");
+  }
+  showBuckets();
+  showState();
+  showSettings();
+}
+
+async function send(path, body) {
+  const reply = await fetch(path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+  if (!reply.ok) throw new Error(await reply.text());
+}
+
+async function createCertificate(event) {
+  event.preventDefault();
+  const old = state.fingerprint;
+  $("create").disabled = $("submit").disabled = true;
+  $("cert-error").textContent = "";
+  try {
+    await send("/api/certificate", $("hosts").value.split(/[\s,]+/).filter(Boolean));
+    await restarted(() => state.fingerprint !== old);
+  } catch (error) {
+    $("cert-error").textContent = error.message || "This failed.";
+  }
+  $("create").disabled = $("submit").disabled = false;
+}
+
 async function save(event) {
   event.preventDefault();
   // A name that was typed but not added is meant to be added.
@@ -268,20 +312,8 @@ async function save(event) {
   $("error").textContent = "";
   const wanted = JSON.stringify(Object.entries(current()).sort());
   try {
-    const reply = await fetch("/api/settings", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(current())});
-    if (!reply.ok) throw new Error(await reply.text());
-    $("status").textContent = "Restarting";
-    for (let tries = 0; ; tries++) {
-      await new Promise(done => setTimeout(done, 1000));
-      try {
-        await load();
-        if (JSON.stringify(Object.entries(state.settings).sort()) === wanted) break;
-      } catch { /* not back yet */ }
-      if (tries > 90) throw new Error("The server did not come back. Look at the container's log.");
-    }
-    showBuckets();
-    showState();
-    showSettings();
+    await send("/api/settings", current());
+    await restarted(() => JSON.stringify(Object.entries(state.settings).sort()) === wanted);
   } catch (error) {
     $("error").textContent = error.message || "Saving failed.";
   }
@@ -294,6 +326,7 @@ $("name").onkeydown = event => { if (event.key === "Enter") { event.preventDefau
 $("discard").onclick = showSettings;
 $("form").oninput = event => { if (event.target.id !== "name") changed(); };
 $("form").onsubmit = save;
+$("cert").onsubmit = createCertificate;
 // Opens the folded part that contains a wrong value, or the browser could not show it.
 $("form").addEventListener("invalid", event => event.target.closest("details").open = true, true);
 

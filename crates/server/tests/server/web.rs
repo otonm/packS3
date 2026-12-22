@@ -3,6 +3,13 @@
 use crate::common::{Home, Server, chunk, mode};
 use http::Request;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::crypto::ring;
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 async fn state(server: &Server) -> Value {
     let request = Request::get("/api/state").header("host", "tower.local:9080");
@@ -12,11 +19,15 @@ async fn state(server: &Server) -> Value {
 }
 
 async fn save(server: &Server, settings: &Value) -> (u16, String) {
-    let request = Request::post("/api/settings")
+    post(server, "/api/settings", settings).await
+}
+
+async fn post(server: &Server, path: &str, body: &Value) -> (u16, String) {
+    let request = Request::post(path)
         .header("host", "tower.local:9080")
         .header("origin", "http://tower.local:9080")
         .header("content-type", "application/json");
-    let (status, text) = server.web(request, &settings.to_string()).await;
+    let (status, text) = server.web(request, &body.to_string()).await;
     (status.as_u16(), text)
 }
 
@@ -149,6 +160,88 @@ async fn wrong_settings_change_nothing() {
     }
     assert_eq!(std::fs::read(home.path("config.toml")).unwrap(), before);
     assert_eq!(state(&server).await["settings"], good);
+}
+
+/// Connects like Home Assistant, which trusts a certificate file and checks the name.
+async fn connects(server: &Server, pem: &str, name: &'static str) -> bool {
+    let mut roots = RootCertStore::empty();
+    let cert = CertificateDer::from_pem_slice(pem.as_bytes()).unwrap();
+    roots.add(cert).unwrap();
+    #[allow(deprecated, reason = "the server uses the same")]
+    let provider = Arc::new(ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tcp = TcpStream::connect(&server.address).await.unwrap();
+    let name = ServerName::try_from(name).unwrap();
+    let connector = TlsConnector::from(Arc::new(config));
+    connector.connect(name, tcp).await.is_ok()
+}
+
+async fn certificate(server: &Server) -> String {
+    let request = Request::get("/cert.pem").header("host", "tower");
+    let (status, pem) = server.web(request, "").await;
+    assert_eq!(status, 200);
+    pem
+}
+
+#[tokio::test]
+async fn a_new_certificate_is_valid_for_the_chosen_names() {
+    let home = Home::new("");
+    let mut server = home.start();
+    let old = certificate(&server).await;
+    assert!(connects(&server, &old, "pbs-s3d").await);
+    assert!(!connects(&server, &old, "127.0.0.1").await);
+    let before = state(&server).await;
+    assert_eq!(before["certificate_fits"], false);
+    let key = std::fs::read(home.path("config/key.pem")).unwrap();
+
+    let names = json!(["127.0.0.1", "tower.local", "fd00::1"]);
+    assert_eq!(post(&server, "/api/certificate", &names).await.0, 200);
+    server.wait_until_started(2);
+
+    let new = certificate(&server).await;
+    for name in ["127.0.0.1", "tower.local", "fd00::1"] {
+        assert!(connects(&server, &new, name).await, "{name}");
+    }
+    assert!(!connects(&server, &new, "127.0.0.2").await);
+    assert!(!connects(&server, &old, "pbs-s3d").await);
+    let after = state(&server).await;
+    assert_eq!(after["certificate_fits"], true);
+    assert_ne!(after["fingerprint"], before["fingerprint"]);
+    assert_eq!(after["keys"], before["keys"]);
+    assert_eq!(std::fs::read(home.path("config/key.pem")).unwrap(), key);
+    // The page shows the fingerprint that PBS sees.
+    use_shown_keys(&mut server, "pbs").await;
+    server.connect().await;
+}
+
+#[tokio::test]
+async fn wrong_names_keep_the_certificate() {
+    let home = Home::new("");
+    let server = home.start();
+    let before = certificate(&server).await;
+    let many = json!(vec!["a"; 33]);
+    for names in [
+        json!([]),
+        json!([""]),
+        json!(["https://tower"]),
+        json!(["a b"]),
+        json!(["10.0.0.1:9443"]),
+        json!("tower"),
+        many,
+    ] {
+        let (status, text) = post(&server, "/api/certificate", &names).await;
+        assert_eq!(status, 400, "{names}: {text}");
+    }
+    let foreign = Request::post("/api/certificate")
+        .header("host", "tower")
+        .header("origin", "http://evil.example.com")
+        .header("content-type", "application/json");
+    assert_eq!(server.web(foreign, "[\"tower\"]").await.0, 403);
+    assert_eq!(certificate(&server).await, before);
 }
 
 /// Without a login, a page on the internet must not reach this one through the user's browser.

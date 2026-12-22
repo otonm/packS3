@@ -230,8 +230,8 @@ pub(crate) fn write_default(path: &Path) -> anyhow::Result<()> {
 }
 
 /// Replaces a file as a whole, so that a crash leaves the old or the new one.
-fn write(path: &Path, text: &str, mode: u32) -> anyhow::Result<()> {
-    let new = path.with_extension("toml.new");
+pub(crate) fn write(path: &Path, text: &str, mode: u32) -> anyhow::Result<()> {
+    let new = path.with_extension("new");
     let write = || {
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(true).mode(mode);
