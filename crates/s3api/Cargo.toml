@@ -22,5 +22,6 @@ tracing.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
+jiff.workspace = true
 testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

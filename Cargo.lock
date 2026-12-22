@@ -1187,6 +1187,7 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "jiff",
  "s3s",
  "store",
  "testkit",

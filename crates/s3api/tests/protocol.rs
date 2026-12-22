@@ -233,6 +233,18 @@ async fn get_and_head_object() {
 }
 
 #[tokio::test]
+async fn last_modified_is_the_time_of_the_upload() {
+    let s = Server::new();
+    s.put("ds/x", "data").await.expect(200);
+    let reply = s.get("ds/x").await;
+    let format = "%a, %d %b %Y %H:%M:%S GMT";
+    let time = jiff::civil::DateTime::strptime(format, reply.header("last-modified"));
+    let time = time.unwrap().to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    let age = jiff::Timestamp::now().duration_since(time.timestamp());
+    assert!((0..60).contains(&age.as_secs()), "{age:?}");
+}
+
+#[tokio::test]
 async fn copy_object() {
     let s = Server::new();
     s.put("ds/a b+ž", "data").await.expect(200);
@@ -334,13 +346,24 @@ async fn small_pages() {
     for key in ["a", "b", "c"] {
         s.put(key, "x").await.expect(200);
     }
-    let page = s.list(&[("max-keys", "2")]).await.expect(200);
+    let query = [("max-keys", "2"), ("prefix", "")];
+    let page = s.list(&query).await.expect(200);
     assert_eq!(values(page.text(), "Key"), ["a", "b"]);
     assert_eq!(values(page.text(), "IsTruncated"), ["true"]);
+    assert_eq!(values(page.text(), "KeyCount"), ["2"]);
+    assert_eq!(values(page.text(), "MaxKeys"), ["2"]);
+    assert_eq!(values(page.text(), "Name"), ["pbs"]);
+    let token = &values(page.text(), "NextContinuationToken")[0];
+    let query = [("continuation-token", token.as_str()), ("prefix", "c")];
+    let page = s.list(&query).await.expect(200);
+    assert_eq!(values(page.text(), "Key"), ["c"]);
+    assert_eq!(values(page.text(), "Prefix"), ["c"]);
+    assert_eq!(values(page.text(), "ContinuationToken"), [token.as_str()]);
     let none = s.list(&[("max-keys", "0")]).await.expect(200);
     assert_eq!(values(none.text(), "IsTruncated"), ["false"]);
     let after = s.list(&[("start-after", "b")]).await.expect(200);
     assert_eq!(values(after.text(), "Key"), ["c"]);
+    assert_eq!(values(after.text(), "StartAfter"), ["b"]);
 }
 
 /// PBS sees the damage, moves the chunk away and uploads it again.
@@ -408,6 +431,18 @@ async fn early_412_returns_409_if_chunk_vanished() {
     drop(sender);
     let reply = reply.await.unwrap().expect(409);
     assert_eq!(reply.code(), "ConditionalRequestConflict");
+}
+
+#[tokio::test]
+async fn an_upload_can_arrive_in_pieces() {
+    let s = Server::new();
+    let (sender, reply) = s.slow_put(&chunk(1), &Bytes::from("data"));
+    for part in ["d", "at", "a"] {
+        sender.unbounded_send(Bytes::from(part)).unwrap();
+    }
+    drop(sender);
+    reply.await.unwrap().expect(200);
+    assert_eq!(s.get(&chunk(1)).await.body, "data");
 }
 
 /// Answering early would break the connection while the client is still sending.
@@ -544,6 +579,21 @@ async fn unknown_buckets_and_operations_are_refused() {
     let bucket = s.request(Method::DELETE, "/pbs/", &[], &[], "").await;
     bucket.expect(501);
     s.list(&[("delimiter", "/")]).await.expect(501);
+    s.put("a", "x").await.expect(200);
+    let date = "Tue, 22 Dec 2026 10:00:00 GMT";
+    let conditions = [
+        ("if-match", "\"etag\""),
+        ("if-none-match", "*"),
+        ("x-amz-copy-source-if-match", "\"etag\""),
+        ("x-amz-copy-source-if-none-match", "\"etag\""),
+        ("x-amz-copy-source-if-modified-since", date),
+        ("x-amz-copy-source-if-unmodified-since", date),
+    ];
+    for condition in conditions {
+        let headers = [("x-amz-copy-source", "pbs/a"), condition];
+        let reply = s.request(Method::PUT, "/pbs/x", &[], &headers, "").await;
+        reply.expect(501);
+    }
     // Ignoring a condition could destroy data.
     for condition in [("if-match", "\"etag\""), ("if-none-match", "\"etag\"")] {
         let headers = [condition];
