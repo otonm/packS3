@@ -1,4 +1,4 @@
-//! Encoding and decoding of segment files and the `STORE` file. See section 4 of the design.
+//! Encoding and decoding of segment files and the `STORE` file.
 //!
 //! Decoders return `None` for anything that is not exactly right. They never panic.
 

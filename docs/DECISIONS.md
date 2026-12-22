@@ -1,6 +1,17 @@
 # Decisions
 
-Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest last.
+Deviations from `PLAN.md`, newest last. Where the two differ, this file and the code are right.
+
+## 2026-12-22: a smaller engine
+- **What:**
+  - Every record stores its full key and its own offset. There are no space ids. The layout is in `crates/store/src/format.rs`.
+  - There is no `export` command, and the probe is part of `pbs-s3d` instead of a program of its own.
+  - Operations take effect strictly in the order they arrive, also within a batch.
+  - A chunk with a damaged header is delivered as it is, like one with damaged content, so that PBS notices.
+  - Recovery relies only on what is known to be on the disk. It writes the last batch of an unfinished segment again before serving.
+  - Compaction takes effect when one block of the delete log retires all source segments, not when the footer of the output is synced.
+- **Why:** less code, and the last two points close gaps in which a crash could have lost data.
+- **Invariant:** I1, I6, I7.
 
 ## 2026-12-22: starts read-only when the array is full
 - **What:** if recovery cannot write because there is no space, the server starts read-only instead of refusing to start.
@@ -17,7 +28,7 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 
 ## 2026-12-22: recovery syncs the segment directory first
 - **What:** the segment directory is synced before the delete log records which ids are in use.
-- **Why:** the crash tests found that a name seen only in the page cache could vanish after the log had recorded its id. The store then refused to open. Fixed in the design, section 5.5.
+- **Why:** the crash tests found that a name seen only in the page cache could vanish after the log had recorded its id. The store then refused to open. The order was changed.
 - **Invariant:** I8.
 
 ## 2026-12-22: one lock for the index

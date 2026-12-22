@@ -1,4 +1,4 @@
-//! The only code that changes a store. See sections 5.1 and 5.5 of the design.
+//! The only code that changes a store.
 
 use crate::compact::Compaction;
 use crate::deletelog::{self, Entry, LogFile, encode_blocks};

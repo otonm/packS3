@@ -100,4 +100,8 @@ Everything runs in Docker, nothing is installed.
 | `./unraid/test` | Builds and tests the image |
 | `./proxmox-client/test` | Tests with Proxmox's own S3 client (needs about 2 GB) |
 
-[Original specification](PLAN.md) · [Design](docs/superpowers/specs/2026-12-22-pbs-s3d-design.md) · [Implementation plan and status](docs/superpowers/plans/2026-12-22-pbs-s3d.md) · [Decisions](docs/DECISIONS.md) · [Testing a share](docs/PROBE.md) · [Measuring the speed](docs/PERFORMANCE.md)
+[Original specification](PLAN.md) · [Decisions](docs/DECISIONS.md) · [Testing a share](docs/PROBE.md) · [Measuring the speed](docs/PERFORMANCE.md)
+
+## License
+
+[MIT](LICENSE)

@@ -1,4 +1,4 @@
-//! Creating and opening a store. See section 7.4 of the plan and 5.5 of the design.
+//! Creating and opening a store. Trusts only what is known to be on the disk.
 
 use crate::commit::{Engine, Options, Plan, Segment, Write, dead_at, record_bytes};
 use crate::deletelog::{self, LogFile, LogState, encode_blocks};

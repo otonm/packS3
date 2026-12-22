@@ -1,5 +1,4 @@
-//! Compaction: copies what is still needed out of old segments, so that they can be removed. See
-//! section 5.6 of the design.
+//! Compaction: copies what is still needed out of old segments, so that they can be removed.
 //!
 //! It runs on the committer's thread, one record at a time, while there is nothing else to do.
 
