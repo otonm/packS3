@@ -13,7 +13,11 @@ workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 futures.workspace = true
+parking_lot.workspace = true
+rustix = { workspace = true, features = ["rand"] }
 s3s.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 store.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true

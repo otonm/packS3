@@ -12,6 +12,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
+use s3api::Objects;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use std::convert::Infallible;
@@ -53,6 +54,7 @@ pub(crate) struct Web {
     certificate: CertificateDer<'static>,
     started: Instant,
     reader: Reader<RealFs>,
+    objects: Arc<Objects<RealFs>>,
     /// Tells the server to start again with new settings.
     pub(crate) restart: Notify,
 }
@@ -64,6 +66,7 @@ impl Web {
         port: u16,
         buckets: Vec<s3api::Bucket>,
         reader: Reader<RealFs>,
+        objects: Arc<Objects<RealFs>>,
     ) -> anyhow::Result<Self> {
         let cert = CertificateDer::from_pem_file(&config.tls_cert);
         let cert = cert.with_context(|| config.tls_cert.display().to_string())?;
@@ -76,6 +79,7 @@ impl Web {
             certificate: cert,
             started: Instant::now(),
             reader,
+            objects,
             restart: Notify::new(),
         })
     }
@@ -151,7 +155,8 @@ impl Web {
 
     fn state(&self, host: &str) -> String {
         let stats = self.reader.stats();
-        let usage: Vec<_> = self.reader.usage().iter().map(|bucket| {
+        let (usage, unfinished) = self.objects.usage();
+        let usage: Vec<_> = usage.iter().map(|bucket| {
             let datastores: Vec<_> = bucket.datastores.iter().map(|datastore| {
                 json!({"name": datastore.name, "chunks": datastore.chunks, "bytes": datastore.bytes})
             }).collect();
@@ -180,6 +185,7 @@ impl Web {
             "live_bytes": stats.live_bytes,
             "free_bytes": self.reader.free_bytes().ok(),
             "usage": usage,
+            "unfinished": unfinished,
             "settings": self.settings,
         })
         .to_string()

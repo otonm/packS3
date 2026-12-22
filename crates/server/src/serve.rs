@@ -13,12 +13,13 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use parking_lot::Mutex;
+use s3api::Objects;
 use s3s::service::S3Service;
 use s3s::{Body, HttpResponse};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use store::{RealFs, Store};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
@@ -38,6 +39,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Files that were not read for this long are closed.
 const IDLE_FILES: Duration = Duration::from_mins(1);
+/// Time between two searches for unfinished uploads.
+const CLEAN_UP: Duration = Duration::from_hours(1);
 /// Least time between two log lines about refused requests.
 const REFUSAL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -71,8 +74,9 @@ pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<En
         upload_memory: config.limits.upload_memory,
         download_memory: config.limits.download_memory,
     };
+    let (s3, objects) = s3api::service(Arc::clone(&store), options);
     let server = Arc::new(Server {
-        s3: s3api::service(Arc::clone(&store), options),
+        s3,
         tls,
         requests: Arc::default(),
         last_refusal: Mutex::new(None),
@@ -86,7 +90,14 @@ pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<En
         .max_blocking_threads(READERS)
         .enable_all()
         .build()?;
-    let result = runtime.block_on(accept(&server, &store, config_file, config, buckets));
+    let result = runtime.block_on(accept(
+        &server,
+        &store,
+        objects,
+        config_file,
+        config,
+        buckets,
+    ));
     // Reads that are still running are not waited for. They cannot do any harm.
     runtime.shutdown_background();
     store.shutdown();
@@ -126,6 +137,7 @@ struct Server {
 async fn accept(
     server: &Arc<Server>,
     store: &Arc<Store<RealFs>>,
+    objects: Arc<Objects<RealFs>>,
     config_file: &Path,
     config: &Config,
     buckets: Vec<s3api::Bucket>,
@@ -146,11 +158,19 @@ async fn accept(
     let requests = Arc::clone(&server.requests);
     tokio::spawn(admin::serve(admin, store.reader().clone(), requests));
     tokio::spawn(close_idle_files(Arc::clone(store)));
+    tokio::spawn(clean_up(Arc::clone(&objects)));
 
     let free = Arc::new(Semaphore::new(config.limits.connections));
     let connections = GracefulShutdown::new();
     let (file, reader) = (config_file.to_path_buf(), store.reader().clone());
-    let web = Arc::new(Web::new(file, config, address.port(), buckets, reader)?);
+    let web = Arc::new(Web::new(
+        file,
+        config,
+        address.port(),
+        buckets,
+        reader,
+        objects,
+    )?);
     let serve = async {
         // Clients over the limit wait in the listener's queue.
         while let Ok(permit) = Arc::clone(&free).acquire_owned().await {
@@ -237,6 +257,18 @@ impl Server {
             *last = Some(Instant::now());
             tracing::warn!(%peer, "refused a request with wrong or missing credentials");
         }
+    }
+}
+
+/// Removes uploads in parts that were given up.
+async fn clean_up(objects: Arc<Objects<RealFs>>) {
+    loop {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| now.as_secs());
+        if let Err(error) = objects.clean_up(now).await {
+            tracing::warn!(%error, "cannot remove unfinished uploads");
+        }
+        sleep(CLEAN_UP).await;
     }
 }
 

@@ -1,11 +1,15 @@
 //! S3 operations on top of the storage engine.
 //!
-//! Implements the nine operations that Proxmox Backup Server uses. Everything else is refused.
+//! Implements the operations that Proxmox Backup Server uses, and uploads in parts for Home
+//! Assistant. Everything else is refused.
 
 mod access;
 mod error;
+mod large;
 mod limits;
 mod ops;
+
+pub use large::Objects;
 
 use access::Buckets;
 use limits::Budget;
@@ -16,7 +20,7 @@ use s3s::service::{S3Service, S3ServiceBuilder};
 use std::sync::Arc;
 use store::{QUEUE_LEN, Store, Vfs};
 
-/// Largest object, in bytes.
+/// Largest object or part, in bytes.
 const MAX_OBJECT: u64 = 256 << 20;
 /// Largest `DeleteObjects` request, in bytes.
 const MAX_XML: usize = 2 << 20;
@@ -45,9 +49,9 @@ pub struct Options {
     pub download_memory: usize,
 }
 
-/// Builds the service.
+/// Builds the service. Reads the lists of large objects from the disk.
 #[must_use]
-pub fn service<V: Vfs>(store: Arc<Store<V>>, options: Options) -> S3Service {
+pub fn service<V: Vfs>(store: Arc<Store<V>>, options: Options) -> (S3Service, Arc<Objects<V>>) {
     let mut config = S3Config::default();
     config.expected_region = Some(options.region);
     config.sig_v4_allowed_services = vec!["s3".into()];
@@ -64,16 +68,16 @@ pub fn service<V: Vfs>(store: Arc<Store<V>>, options: Options) -> S3Service {
     }
     let buckets = options.buckets.into_iter();
     let buckets = Buckets(buckets.map(|b| (b.name, b.access_key)).collect());
+    let downloads = Budget::new(options.download_memory);
+    let objects = Arc::new(Objects::new(store, downloads, Budget::new(QUEUE_LEN)));
     let mut builder = S3ServiceBuilder::new(ops::Api {
-        store,
+        objects: Arc::clone(&objects),
         buckets: buckets.clone(),
         uploads: Budget::new(options.upload_memory),
-        downloads: Budget::new(options.download_memory),
-        queue: Budget::new(QUEUE_LEN),
     });
     builder.set_config(Arc::new(StaticConfigProvider::new(Arc::new(config))));
     // With authentication, unsigned requests are refused by default.
     builder.set_auth(auth);
     builder.set_access(buckets);
-    builder.build()
+    (builder.build(), objects)
 }

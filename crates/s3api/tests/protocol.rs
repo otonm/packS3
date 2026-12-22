@@ -11,12 +11,13 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt, StreamBody};
+use s3api::Objects;
 use s3s::service::S3Service;
 use s3s::{Body, HttpResponse};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
-use store::{Store, create_store};
+use store::{OpenError, Store, create_store};
 use testkit::{OpKind, S3Client, SimFs};
 
 const SEGMENT: &str = "segments/0000000001.seg";
@@ -59,7 +60,9 @@ fn bucket(name: &str, access_key: &str) -> s3api::Bucket {
 
 struct Server {
     fs: SimFs,
+    store: Arc<Store<SimFs>>,
     service: S3Service,
+    objects: Arc<Objects<SimFs>>,
     client: S3Client,
 }
 
@@ -71,7 +74,12 @@ impl Server {
     fn with_memory(upload_memory: usize, download_memory: usize) -> Self {
         let fs = SimFs::new(&["", "segments", "deletes"], 1);
         create_store(&fs, [1; 16], 1).unwrap();
-        let store = Store::open(fs.clone(), store::Options::default()).unwrap();
+        Self::on(fs, upload_memory, download_memory).unwrap()
+    }
+
+    /// Fails if the disk does.
+    fn on(fs: SimFs, upload_memory: usize, download_memory: usize) -> Result<Self, OpenError> {
+        let store = Arc::new(Store::open(fs.clone(), store::Options::default())?);
         let client = S3Client {
             access_key: "key".into(),
             secret_key: "secret".into(),
@@ -85,11 +93,14 @@ impl Server {
             upload_memory,
             download_memory,
         };
-        Self {
+        let (service, objects) = s3api::service(Arc::clone(&store), options);
+        Ok(Self {
             fs,
-            service: s3api::service(Arc::new(store), options),
+            store,
+            service,
+            objects,
             client,
-        }
+        })
     }
 
     async fn send(&self, request: Request<Bytes>) -> Reply {
@@ -162,6 +173,9 @@ impl Server {
 }
 
 type Pending = tokio::task::JoinHandle<Reply>;
+
+#[path = "protocol/large.rs"]
+mod large;
 
 async fn finish(response: HttpResponse) -> Reply {
     let (head, body) = response.into_parts();

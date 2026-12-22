@@ -196,7 +196,7 @@ function showStorage() {
     const first = [swatch(i), b.name];
     if (!state.settings.buckets.includes(b.name)) first.push(el("small", {textContent: "Not in the settings, so PBS cannot see it"}));
     return [row("bucket", first, number(b.objects), size(b.bytes)), ...b.datastores.map(d => row("sub", [d.name], number(d.chunks), size(d.bytes)))];
-  }), row("", [swatch(), "Deleted data and gaps"], "", size(dead)));
+  }), ...(state.unfinished ? [row("sub", ["Unfinished uploads"], "", size(state.unfinished))] : []), row("", [swatch(), "Deleted data and gaps"], "", size(dead)));
 }
 
 function showState() {

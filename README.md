@@ -2,7 +2,9 @@
 
 A small S3 server for [Proxmox Backup Server](https://pbs.proxmox.com/) (PBS), made for Unraid.
 
-PBS stores backups as many small chunks. Most S3 servers create a file or more for each of them, which slows an Unraid array down. pbs-s3d appends them to files of up to 1 GiB, and confirms an upload only when it is on the disk. It supports only what PBS uses.
+It also stores backups of [Home Assistant](https://www.home-assistant.io/).
+
+PBS stores backups as many small chunks. Most S3 servers create a file or more for each of them, which slows an Unraid array down. pbs-s3d appends them to files of up to 1 GiB, and confirms an upload only when it is on the disk. It supports only what these two use.
 
 > [!WARNING]
 > This is new software that has not yet run on Unraid with a real PBS. Use it for a second datastore and keep your existing backups.
@@ -35,6 +37,15 @@ PBS stores backups as many small chunks. Most S3 servers create a file or more f
    proxmox-backup-manager datastore create unraid /mnt/datastore/unraid-cache \
        --backend type=s3,client=unraid,bucket=pbs
    ```
+
+5. **Connect Home Assistant**, if you want its backups here too. It needs the integration [S3 Compatible](https://github.com/PhantomPhoton/S3-Compatible).
+
+   1. On the web page, add a bucket such as `homeassistant` under "Buckets and region", and save.
+   2. Under "Certificate", create a certificate for the address of Unraid. Do this before you connect PBS, or enter the new fingerprint there.
+   3. Download the certificate and copy it to Home Assistant as `/config/pbs-s3d.pem`.
+   4. Add the integration with the values that the web page shows for the new bucket: endpoint URL, access key and secret key. Region: `us-west-1`. Verify: `/config/pbs-s3d.pem`.
+
+   Uploads that stop halfway are removed after 24 hours.
 
 If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache mode "Write back (unsafe)".
 

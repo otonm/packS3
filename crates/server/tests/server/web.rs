@@ -1,7 +1,7 @@
 //! The web page: first start, statistics, settings, and who may use it.
 
 use crate::common::{Home, Server, chunk, mode};
-use http::Request;
+use http::{Method, Request};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::net::TcpStream;
@@ -67,6 +67,15 @@ async fn shows_what_is_stored() {
     connection.put(&chunk(1), "12345").await.unwrap();
     connection.put(&chunk(2), "123").await.unwrap();
     connection.put("/pbs/ds/vm/100/x", "12").await.unwrap();
+    // An upload in parts, up to the first part.
+    let query = [("uploads", "")];
+    let reply = connection.send(Method::POST, "/pbs/x", &query, &[], "".into());
+    let reply = reply.await.unwrap();
+    let text = std::str::from_utf8(&reply.body).unwrap();
+    let id = text.split("UploadId>").nth(1).unwrap();
+    let query = [("partNumber", "1"), ("uploadId", id.trim_end_matches("</"))];
+    let reply = connection.send(Method::PUT, "/pbs/x", &query, &[], "1234567".into());
+    assert_eq!(reply.await.unwrap().status, 200);
     let state = state(&server).await;
     assert_eq!(
         state["port"],
@@ -85,6 +94,7 @@ async fn shows_what_is_stored() {
         "datastores": [{"name": "ds", "chunks": 2, "bytes": 8}],
     }]);
     assert_eq!(state["usage"], expected);
+    assert_eq!(state["unfinished"], 7);
 }
 
 #[tokio::test]

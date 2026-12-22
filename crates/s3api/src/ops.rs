@@ -1,80 +1,42 @@
 //! The operations.
 
+use crate::MAX_OBJECT;
 use crate::access::Buckets;
 use crate::error;
+use crate::large::{MAX_PARTS, Objects};
 use crate::limits::{Budget, hold};
+use bytes::Bytes;
 use futures::StreamExt;
 use s3s::dto::{
-    Bucket, CopyObjectInput, CopyObjectOutput, CopyObjectResult, CopySource, DeleteObjectInput,
-    DeleteObjectOutput, DeleteObjectsInput, DeleteObjectsOutput, DeletedObject, ETag,
-    GetObjectInput, GetObjectOutput, HeadBucketInput, HeadBucketOutput, HeadObjectInput,
-    HeadObjectOutput, ListBucketsInput, ListBucketsOutput, ListObjectsV2Input, ListObjectsV2Output,
-    Object, PutObjectInput, PutObjectOutput, StreamingBlob, Timestamp,
+    AbortMultipartUploadInput, AbortMultipartUploadOutput, Bucket, CompleteMultipartUploadInput,
+    CompleteMultipartUploadOutput, CopyObjectInput, CopyObjectOutput, CopyObjectResult, CopySource,
+    CreateMultipartUploadInput, CreateMultipartUploadOutput, DeleteObjectInput, DeleteObjectOutput,
+    DeleteObjectsInput, DeleteObjectsOutput, DeletedObject, ETag, GetObjectInput, GetObjectOutput,
+    HeadBucketInput, HeadBucketOutput, HeadObjectInput, HeadObjectOutput, ListBucketsInput,
+    ListBucketsOutput, ListObjectsV2Input, ListObjectsV2Output, Object, PutObjectInput,
+    PutObjectOutput, StreamingBlob, Timestamp, UploadPartInput, UploadPartOutput,
 };
-use s3s::{S3, S3Error, S3Request, S3Response, S3Result, s3_error};
+use s3s::{S3, S3Request, S3Response, S3Result, s3_error};
 use std::fmt::Write;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
-use store::{ObjectKey, Op, PutMode, PutOutcome, Reply, Store, StoreError, Vfs};
-use tokio::sync::oneshot;
+use store::{ObjectKey, PutMode, PutOutcome, StoreError, Vfs};
 
 /// Most keys in a listing page or a `DeleteObjects` request.
 const MAX_KEYS: usize = 1000;
 const CONTENT_TYPE: &str = "binary/octet-stream";
 
 pub(crate) struct Api<V: Vfs> {
-    pub(crate) store: Arc<Store<V>>,
+    pub(crate) objects: Arc<Objects<V>>,
     pub(crate) buckets: Buckets,
     /// Bytes of uploads in memory.
     pub(crate) uploads: Budget,
-    /// Bytes of downloads and copies in memory.
-    pub(crate) downloads: Budget,
-    /// Slots in the committer's queue.
-    pub(crate) queue: Budget,
 }
 
 impl<V: Vfs> Api<V> {
     fn key(&self, bucket: &str, key: &str) -> S3Result<ObjectKey> {
         self.buckets.check_exists(bucket)?;
         ObjectKey::new(bucket, key).map_err(|_| s3_error!(InvalidArgument, "invalid key"))
-    }
-
-    /// Queues a change and waits until it is durable.
-    async fn commit<T: Send + 'static>(&self, op: impl FnOnce(Reply<T>) -> Op) -> S3Result<T> {
-        // One slot per place in the queue, so that `submit` never finds it full.
-        let slot = self.queue.reserve(1).await?;
-        let (sender, receiver) = oneshot::channel();
-        let reply = move |result| {
-            drop(slot);
-            // Nobody listens if the client has gone. The change is made anyway.
-            let _ = sender.send(result);
-        };
-        self.store
-            .submit(op(Box::new(reply)))
-            .map_err(error::store)?;
-        let result = receiver.await.unwrap_or(Err(StoreError::ShuttingDown));
-        result.map_err(error::store)
-    }
-
-    /// Reads an object. The body keeps its share of the download memory.
-    async fn read(&self, key: ObjectKey) -> S3Result<store::Object> {
-        let info = self.store.reader().head(&key);
-        let size = info.ok_or_else(|| s3_error!(NoSuchKey))?.size;
-        let size = usize::try_from(size).unwrap_or(usize::MAX);
-        let permit = self.downloads.reserve(size).await?;
-        let store = Arc::clone(&self.store);
-        // The permit goes along, because the read continues if the client disconnects.
-        let read = tokio::task::spawn_blocking(move || {
-            let mut object = store.reader().get(&key)?;
-            if let Some(object) = &mut object {
-                object.body = hold(std::mem::take(&mut object.body), permit);
-            }
-            Ok(object)
-        });
-        let object = read.await.map_err(S3Error::internal_error)?;
-        object
-            .map_err(error::store)?
-            .ok_or_else(|| s3_error!(NoSuchKey))
     }
 
     /// Reads an upload that will not be stored. A reply before the end would break the
@@ -85,6 +47,39 @@ impl<V: Vfs> Api<V> {
         }
         Ok(())
     }
+
+    /// Reads an upload into memory and checks it.
+    async fn receive(&self, mut body: StreamingBlob, len: usize) -> S3Result<Bytes> {
+        let permit = self.uploads.reserve(len).await?;
+        let mut data = Vec::with_capacity(len);
+        // The checksum is only known to be right after the end of the stream.
+        while let Some(part) = body.next().await {
+            let part = part.map_err(error::upload)?;
+            if part.len() > len.saturating_sub(data.len()) {
+                return Err(s3_error!(IncompleteBody));
+            }
+            data.extend_from_slice(&part);
+        }
+        if data.len() != len {
+            return Err(s3_error!(IncompleteBody));
+        }
+        Ok(hold(data, permit))
+    }
+}
+
+fn length(announced: Option<i64>) -> S3Result<usize> {
+    let len = announced.ok_or_else(|| s3_error!(MissingContentLength))?;
+    usize::try_from(len).map_err(|_| s3_error!(InvalidArgument))
+}
+
+fn empty() -> StreamingBlob {
+    StreamingBlob::from_bytes(Bytes::new())
+}
+
+fn part_number(number: i32) -> S3Result<u32> {
+    let number = u32::try_from(number).ok();
+    let number = number.filter(|number| (1..=MAX_PARTS).contains(number));
+    number.ok_or_else(|| s3_error!(InvalidArgument, "parts have numbers from 1 to {MAX_PARTS}"))
 }
 
 fn etag(etag: String) -> ETag {
@@ -157,51 +152,27 @@ impl<V: Vfs> S3 for Api<V> {
         if input.if_match.is_some() {
             return Err(s3_error!(NotImplemented));
         }
-        let len = input
-            .content_length
-            .ok_or_else(|| s3_error!(MissingContentLength))?;
-        let len = usize::try_from(len).map_err(|_| s3_error!(InvalidArgument))?;
-        let mut body = input
-            .body
-            .unwrap_or_else(|| StreamingBlob::from_bytes(bytes::Bytes::new()));
+        let len = length(input.content_length)?;
+        let mut body = input.body.unwrap_or_else(empty);
 
-        let reader = self.store.reader();
+        let reader = self.objects.store().reader();
         if reader.is_read_only() {
             Self::discard(&mut body).await?;
             return Err(error::store(StoreError::ReadOnly));
         }
-        if mode == PutMode::IfAbsent && reader.head(&key).is_some() {
+        if mode == PutMode::IfAbsent && self.objects.exists(&key) {
             Self::discard(&mut body).await?;
             // A delete can have finished during a slow upload. PBS must not believe that the
             // chunk exists then, and tries again after a 409.
-            return Err(if reader.head(&key).is_some() {
+            return Err(if self.objects.exists(&key) {
                 s3_error!(PreconditionFailed)
             } else {
                 s3_error!(ConditionalRequestConflict)
             });
         }
 
-        let permit = self.uploads.reserve(len).await?;
-        let mut data = Vec::with_capacity(len);
-        // The checksum is only known to be right after the end of the stream.
-        while let Some(part) = body.next().await {
-            let part = part.map_err(error::upload)?;
-            if part.len() > len.saturating_sub(data.len()) {
-                return Err(s3_error!(IncompleteBody));
-            }
-            data.extend_from_slice(&part);
-        }
-        if data.len() != len {
-            return Err(s3_error!(IncompleteBody));
-        }
-        let body = hold(data, permit);
-        let put = |reply| Op::Put {
-            key,
-            body,
-            mode,
-            reply,
-        };
-        match self.commit(put).await? {
+        let body = self.receive(body, len).await?;
+        match self.objects.put(key, body, mode).await? {
             PutOutcome::Stored { etag: tag, .. } => Ok(S3Response::new(PutObjectOutput {
                 e_tag: Some(etag(tag)),
                 ..PutObjectOutput::default()
@@ -215,7 +186,17 @@ impl<V: Vfs> S3 for Api<V> {
         req: S3Request<GetObjectInput>,
     ) -> S3Result<S3Response<GetObjectOutput>> {
         let key = self.key(&req.input.bucket, &req.input.key)?;
-        let object = self.read(key).await?;
+        if let Some(large) = self.objects.large(&key) {
+            return Ok(S3Response::new(GetObjectOutput {
+                content_length: i64::try_from(large.size).ok(),
+                content_type: Some(CONTENT_TYPE.into()),
+                e_tag: Some(etag(large.etag())),
+                last_modified: Some(time(large.mtime)),
+                body: Some(self.objects.read_large(large)),
+                ..GetObjectOutput::default()
+            }));
+        }
+        let object = self.objects.read(key).await?;
         Ok(S3Response::new(GetObjectOutput {
             content_length: Some(object.info.size.into()),
             content_type: Some(CONTENT_TYPE.into()),
@@ -231,7 +212,16 @@ impl<V: Vfs> S3 for Api<V> {
         req: S3Request<HeadObjectInput>,
     ) -> S3Result<S3Response<HeadObjectOutput>> {
         let key = self.key(&req.input.bucket, &req.input.key)?;
-        let info = self.store.reader().head(&key);
+        if let Some(large) = self.objects.large(&key) {
+            return Ok(S3Response::new(HeadObjectOutput {
+                content_length: i64::try_from(large.size).ok(),
+                content_type: Some(CONTENT_TYPE.into()),
+                e_tag: Some(etag(large.etag())),
+                last_modified: Some(time(large.mtime)),
+                ..HeadObjectOutput::default()
+            }));
+        }
+        let info = self.objects.store().reader().head(&key);
         let info = info.ok_or_else(|| s3_error!(NoSuchKey))?;
         Ok(S3Response::new(HeadObjectOutput {
             content_length: Some(info.size.into()),
@@ -267,15 +257,13 @@ impl<V: Vfs> S3 for Api<V> {
         self.buckets.check_key(req.credentials.as_ref(), bucket)?;
         let source = self.key(bucket, key)?;
         let key = self.key(&input.bucket, &input.key)?;
+        if self.objects.large(&source).is_some() {
+            return Err(s3_error!(NotImplemented, "too large to copy"));
+        }
         // A damaged chunk is copied as it is. PBS keeps such copies for examination.
-        let body = self.read(source).await?.body;
-        let put = |reply| Op::Put {
-            key,
-            body,
-            mode: PutMode::Replace,
-            reply,
-        };
-        let PutOutcome::Stored { etag: tag, mtime } = self.commit(put).await? else {
+        let body = self.objects.read(source).await?.body;
+        let stored = self.objects.put(key, body, PutMode::Replace).await?;
+        let PutOutcome::Stored { etag: tag, mtime } = stored else {
             return Err(s3_error!(InternalError));
         };
         Ok(S3Response::new(CopyObjectOutput {
@@ -293,7 +281,7 @@ impl<V: Vfs> S3 for Api<V> {
         req: S3Request<DeleteObjectInput>,
     ) -> S3Result<S3Response<DeleteObjectOutput>> {
         let keys = vec![self.key(&req.input.bucket, &req.input.key)?];
-        self.commit(|reply| Op::Delete { keys, reply }).await?;
+        self.objects.delete(keys).await?;
         Ok(S3Response::new(DeleteObjectOutput::default()))
     }
 
@@ -307,7 +295,7 @@ impl<V: Vfs> S3 for Api<V> {
         }
         let keys = delete.objects.iter().map(|o| self.key(&bucket, &o.key));
         let keys = keys.collect::<S3Result<Vec<_>>>()?;
-        self.commit(|reply| Op::Delete { keys, reply }).await?;
+        self.objects.delete(keys).await?;
         let deleted = delete.objects.into_iter().map(|object| DeletedObject {
             key: Some(object.key),
             ..DeletedObject::default()
@@ -317,6 +305,74 @@ impl<V: Vfs> S3 for Api<V> {
             deleted: (!quiet).then(|| deleted.collect()),
             ..DeleteObjectsOutput::default()
         }))
+    }
+
+    async fn create_multipart_upload(
+        &self,
+        req: S3Request<CreateMultipartUploadInput>,
+    ) -> S3Result<S3Response<CreateMultipartUploadOutput>> {
+        let (bucket, key) = (req.input.bucket, req.input.key);
+        let id = self.objects.start_upload(&self.key(&bucket, &key)?).await?;
+        Ok(S3Response::new(CreateMultipartUploadOutput {
+            bucket: Some(bucket),
+            key: Some(key),
+            upload_id: Some(id),
+            ..CreateMultipartUploadOutput::default()
+        }))
+    }
+
+    async fn upload_part(
+        &self,
+        req: S3Request<UploadPartInput>,
+    ) -> S3Result<S3Response<UploadPartOutput>> {
+        let input = req.input;
+        let key = self.key(&input.bucket, &input.key)?;
+        let number = part_number(input.part_number)?;
+        let len = length(input.content_length)?;
+        if u64::try_from(len).map_or(true, |len| len > MAX_OBJECT) {
+            return Err(s3_error!(EntityTooLarge));
+        }
+        let body = self.receive(input.body.unwrap_or_else(empty), len).await?;
+        let part = self.objects.put_part(key, input.upload_id, number, body);
+        Ok(S3Response::new(UploadPartOutput {
+            e_tag: Some(etag(part.await?)),
+            ..UploadPartOutput::default()
+        }))
+    }
+
+    async fn complete_multipart_upload(
+        &self,
+        req: S3Request<CompleteMultipartUploadInput>,
+    ) -> S3Result<S3Response<CompleteMultipartUploadOutput>> {
+        let input = req.input;
+        let key = self.key(&input.bucket, &input.key)?;
+        if input.if_match.is_some() || input.if_none_match.is_some() {
+            return Err(s3_error!(NotImplemented));
+        }
+        let parts = input.multipart_upload.and_then(|upload| upload.parts);
+        let parts = parts.unwrap_or_default().into_iter().map(|part| {
+            let (Some(number), Some(etag)) = (part.part_number, part.e_tag) else {
+                return Err(s3_error!(MalformedXML, "a part needs a number and an ETag"));
+            };
+            Ok((part_number(number)?, etag.into_value()))
+        });
+        let parts = parts.collect::<S3Result<Vec<_>>>()?;
+        let tag = self.objects.finish_upload(key, input.upload_id, parts);
+        Ok(S3Response::new(CompleteMultipartUploadOutput {
+            e_tag: Some(etag(tag.await?)),
+            bucket: Some(input.bucket),
+            key: Some(input.key),
+            ..CompleteMultipartUploadOutput::default()
+        }))
+    }
+
+    async fn abort_multipart_upload(
+        &self,
+        req: S3Request<AbortMultipartUploadInput>,
+    ) -> S3Result<S3Response<AbortMultipartUploadOutput>> {
+        let key = self.key(&req.input.bucket, &req.input.key)?;
+        self.objects.abort_upload(key, req.input.upload_id).await?;
+        Ok(S3Response::new(AbortMultipartUploadOutput::default()))
     }
 
     async fn list_objects_v2(
@@ -335,15 +391,14 @@ impl<V: Vfs> S3 for Api<V> {
             None => input.start_after.clone().unwrap_or_default(),
         };
         let prefix = input.prefix.as_deref().unwrap_or_default();
-        let reader = self.store.reader();
-        let page = reader.list(&input.bucket, prefix, &after, max);
+        let page = self.objects.list(&input.bucket, prefix, &after, max);
 
         // An empty page has no key to continue from.
         let last = page.entries.last().filter(|_| page.truncated);
         let next = last.map(|entry| token(&entry.key));
         let contents = page.entries.into_iter().map(|entry| Object {
             key: Some(entry.key),
-            size: Some(entry.size.into()),
+            size: i64::try_from(entry.size).ok(),
             e_tag: Some(etag(entry.etag)),
             last_modified: Some(time(entry.mtime)),
             ..Object::default()
