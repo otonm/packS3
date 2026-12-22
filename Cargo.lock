@@ -1664,6 +1664,7 @@ dependencies = [
  "s3api",
  "s3s",
  "serde",
+ "serde_json",
  "sha2",
  "store",
  "tempfile",

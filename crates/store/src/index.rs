@@ -47,6 +47,30 @@ pub struct ListPage {
     pub truncated: bool,
 }
 
+/// What a bucket holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BucketUsage {
+    /// Its name.
+    pub name: String,
+    /// Number of objects, chunks included.
+    pub objects: u64,
+    /// Their size.
+    pub bytes: u64,
+    /// Chunks by datastore.
+    pub datastores: Vec<DatastoreUsage>,
+}
+
+/// The chunks of a datastore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatastoreUsage {
+    /// Its name.
+    pub name: String,
+    /// Number of chunks.
+    pub chunks: u64,
+    /// Their size.
+    pub bytes: u64,
+}
+
 /// All live objects.
 #[derive(Debug, Default)]
 pub(crate) struct Index {
@@ -219,6 +243,40 @@ impl Index {
         ListPage { entries, truncated }
     }
 
+    /// What each bucket holds.
+    // ponytail: counts everything each time, some ms for a million chunks. Keep running totals
+    // if somebody needs this more often than a web page does.
+    pub(crate) fn usage(&self) -> Vec<BucketUsage> {
+        let bytes = |total: u64, loc: &Loc| total.saturating_add(loc.len.into());
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let buckets = self.buckets.read();
+        let usage = buckets.iter().map(|(name, bucket)| {
+            let spaces = bucket
+                .spaces
+                .iter()
+                .filter(|(_, chunks)| !chunks.is_empty());
+            let datastores: Vec<_> = spaces
+                .map(|(name, chunks)| DatastoreUsage {
+                    name: name.to_string(),
+                    chunks: count(chunks.len()),
+                    bytes: chunks.values().fold(0, bytes),
+                })
+                .collect();
+            let keyed = bucket.keyed.values().map(|(loc, _)| loc).fold(0, bytes);
+            let add = |total: u64, more: u64| total.saturating_add(more);
+            BucketUsage {
+                name: name.to_string(),
+                objects: datastores
+                    .iter()
+                    .map(|d| d.chunks)
+                    .fold(count(bucket.keyed.len()), add),
+                bytes: datastores.iter().map(|d| d.bytes).fold(keyed, add),
+                datastores,
+            }
+        });
+        usage.filter(|bucket| bucket.objects > 0).collect()
+    }
+
     /// Number of live objects.
     pub(crate) fn len(&self) -> usize {
         let buckets = self.buckets.read();
@@ -267,6 +325,36 @@ mod tests {
             }
             after.clone_from(keys.last().unwrap());
         }
+    }
+
+    #[test]
+    fn usage_counts_each_bucket_and_datastore() {
+        let index = Index::default();
+        let add = |bucket: &str, key: &str, len| {
+            let key = ObjectKey::new(bucket, key).unwrap();
+            index.insert(&key, Loc { len, ..loc(1) }, 0);
+        };
+        let chunk = |space: &str, n: u8| {
+            let digest = format!("{n:02x}").repeat(32);
+            format!("{space}/.chunks/{}/{digest}", &digest[..4])
+        };
+        add("a", &chunk("x", 1), 10);
+        add("a", &chunk("x", 2), 20);
+        add("a", &chunk("y", 1), 5);
+        add("a", "x/vm/1", 3);
+        add("b", "file", 7);
+        let usage = index.usage();
+        assert_eq!(usage.len(), 2);
+        assert_eq!((usage[0].objects, usage[0].bytes), (4, 38));
+        let of = |n: usize| {
+            let space = &usage[0].datastores[n];
+            (space.name.as_str(), space.chunks, space.bytes)
+        };
+        assert_eq!((of(0), of(1)), (("x", 2, 30), ("y", 1, 5)));
+        assert_eq!((usage[1].name.as_str(), usage[1].bytes), ("b", 7));
+        // An emptied bucket is no longer listed.
+        index.remove(&ObjectKey::new("b", "file").unwrap());
+        assert_eq!(index.usage().len(), 1);
     }
 
     #[test]

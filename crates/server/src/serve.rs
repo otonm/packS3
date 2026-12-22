@@ -2,8 +2,10 @@
 
 use crate::admin::{self, Requests};
 use crate::config::{Config, Credentials, check_private};
+use crate::init;
 use crate::progress::{Connection, Polite, Upload};
-use anyhow::{Context, anyhow};
+use crate::web::Web;
+use anyhow::Context;
 use http::{Request, StatusCode};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -14,6 +16,7 @@ use parking_lot::Mutex;
 use s3s::service::S3Service;
 use s3s::{Body, HttpResponse};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use store::{RealFs, Store};
@@ -38,11 +41,17 @@ const IDLE_FILES: Duration = Duration::from_mins(1);
 /// Least time between two log lines about refused requests.
 const REFUSAL_INTERVAL: Duration = Duration::from_secs(1);
 
-pub(crate) fn run(config: &Config, accept_missing: bool) -> anyhow::Result<()> {
+/// Why the server ended.
+pub(crate) enum End {
+    Stop,
+    /// The settings were changed.
+    Restart,
+}
+
+pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<End> {
+    let config = &init::prepare(config_file)?;
     let credentials = Credentials::load(&config.credentials_file)?;
     let tls = TlsAcceptor::from(Arc::new(tls_config(config)?));
-    let region = s3s::region::Region::new(config.region.as_str().into())
-        .map_err(|_| anyhow!("{:?} is not a valid region", config.region))?;
 
     let options = store::Options {
         accept_missing,
@@ -55,10 +64,10 @@ pub(crate) fn run(config: &Config, accept_missing: bool) -> anyhow::Result<()> {
         .with_context(|| format!("cannot open the store in {}", config.data_dir.display()))?;
     let store = Arc::new(store);
     let options = s3api::Options {
-        region,
+        region: config.region()?,
         buckets: config.buckets.clone(),
-        access_key: credentials.access_key,
-        secret_key: credentials.secret_key,
+        access_key: credentials.access_key.clone(),
+        secret_key: credentials.secret_key.clone(),
         upload_memory: config.limits.upload_memory,
         download_memory: config.limits.download_memory,
     };
@@ -77,7 +86,7 @@ pub(crate) fn run(config: &Config, accept_missing: bool) -> anyhow::Result<()> {
         .max_blocking_threads(READERS)
         .enable_all()
         .build()?;
-    let result = runtime.block_on(accept(&server, &store, config));
+    let result = runtime.block_on(accept(&server, &store, config_file, config, credentials));
     // Reads that are still running are not waited for. They cannot do any harm.
     runtime.shutdown_background();
     store.shutdown();
@@ -117,8 +126,10 @@ struct Server {
 async fn accept(
     server: &Arc<Server>,
     store: &Arc<Store<RealFs>>,
+    config_file: &Path,
     config: &Config,
-) -> anyhow::Result<()> {
+    credentials: Credentials,
+) -> anyhow::Result<End> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = TcpListener::bind(config.listen).await;
@@ -126,8 +137,11 @@ async fn accept(
     let admin_address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.admin_port));
     let admin = TcpListener::bind(admin_address).await;
     let admin = admin.with_context(|| admin_address.to_string())?;
+    let web_listener = TcpListener::bind(config.web_listen).await;
+    let web_listener = web_listener.with_context(|| config.web_listen.to_string())?;
     let (address, admin_address) = (listener.local_addr()?, admin.local_addr()?);
-    tracing::info!(%address, admin = %admin_address, "listening");
+    let web_address = web_listener.local_addr()?;
+    tracing::info!(%address, web = %web_address, admin = %admin_address, "listening");
 
     let requests = Arc::clone(&server.requests);
     tokio::spawn(admin::serve(admin, store.reader().clone(), requests));
@@ -135,6 +149,8 @@ async fn accept(
 
     let free = Arc::new(Semaphore::new(config.limits.connections));
     let connections = GracefulShutdown::new();
+    let (file, reader) = (config_file.to_path_buf(), store.reader().clone());
+    let web = Arc::new(Web::new(file, config, address.port(), credentials, reader)?);
     let serve = async {
         // Clients over the limit wait in the listener's queue.
         while let Ok(permit) = Arc::clone(&free).acquire_owned().await {
@@ -172,11 +188,13 @@ async fn accept(
             });
         }
     };
-    tokio::select! {
-        () = serve => {}
-        _ = terminate.recv() => {}
-        _ = interrupt.recv() => {}
-    }
+    let end = tokio::select! {
+        () = serve => End::Stop,
+        () = Arc::clone(&web).serve(web_listener, &connections) => End::Stop,
+        _ = terminate.recv() => End::Stop,
+        _ = interrupt.recv() => End::Stop,
+        () = web.restart.notified() => End::Restart,
+    };
     tracing::info!("stopping");
     drop(listener);
     if timeout(SHUTDOWN_TIMEOUT, connections.shutdown())
@@ -185,7 +203,7 @@ async fn accept(
     {
         tracing::warn!("some requests did not finish in time");
     }
-    Ok(())
+    Ok(end)
 }
 
 impl Server {

@@ -80,12 +80,19 @@ fn serve_refuses_unsafe_or_wrong_setups() {
     refused(&Home::empty("typo = 1"), "typo");
     refused(&Home::empty("upload_memory = \"much\""), "upload_memory");
     refused(&Home::empty("[compaction]\nrate = \"0MiB\""), "rate");
-    // The data directory stays empty until `init`.
+    // Keys without a store: the disk with the data is probably missing.
     let home = Home::new("");
     std::fs::rename(home.path("data"), home.path("away")).unwrap();
     std::fs::create_dir(home.path("data")).unwrap();
     refused(&home, "STORE");
     assert_eq!(std::fs::read_dir(home.path("data")).unwrap().count(), 0);
+    // Data without keys.
+    let home = Home::empty("");
+    std::fs::write(home.path("data/other"), "x").unwrap();
+    refused(&home, "credentials.toml");
+    assert_eq!(std::fs::read_dir(home.path("data")).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(home.path("config")).unwrap().count(), 0);
+    refused(&Home::empty("connections = 99999999999"), "connections");
 }
 
 #[tokio::test]

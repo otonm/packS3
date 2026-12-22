@@ -39,6 +39,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tempfile = "3"
 
 # The crash tests run thousands of small stores.

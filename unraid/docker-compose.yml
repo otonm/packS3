@@ -4,10 +4,10 @@ services:
     container_name: pbs-s3d
     restart: unless-stopped
     stop_grace_period: 60s
-    ports: ["9443:9443"]
+    ports: ["9443:9443", "9080:9080"]
     volumes:
       - /mnt/user/pbs-s3:/data
-      - /mnt/user/appdata/pbs-s3d:/config:ro
+      - /mnt/user/appdata/pbs-s3d:/config
     user: "99:100"
     read_only: true
     cap_drop: [ALL]

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>pbs-s3d</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f2f2,#1c1b1b);--ink:light-dark(#1c1b1b,#f2f2f2);--dim:light-dark(#606060,#a8a8a8);--card:light-dark(#fff,#262525);--head:light-dark(#e6e6e6,#333131);--line:light-dark(#dedede,#3a3838);--a:light-dark(#c9450c,#ff8c2f);--bad:light-dark(#c01818,#ff7b7b)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Clear Sans",Arial,sans-serif}
+h1,h2,p,ul{margin:0;padding:0}
+ul{list-style:none}
+header{background:#1c1b1b;color:#f2f2f2;border-bottom:4px solid #ff8c2f;padding:18px max(20px,calc(50% - 570px));display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:26px}
+main{max-width:1180px;margin:auto;padding:22px 20px 110px}
+section{background:var(--card);margin-bottom:20px;border:1px solid var(--line)}
+h2{font-size:17px;padding:11px 18px;background:var(--head)}
+section>div,form{padding:8px 18px 14px}
+.alert{color:var(--bad);font-weight:700;padding:14px 18px;margin-bottom:20px;border:1px solid var(--bad);background:var(--card)}
+button{font:inherit;font-weight:700;min-height:36px;padding:0 14px;cursor:pointer;white-space:nowrap;background:none;border:1px solid var(--a);color:var(--a);border-radius:4px}
+button:hover:enabled,.main{background:linear-gradient(90deg,#c71f1f,#c9450c);color:#fff;border-color:transparent}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--a);outline-offset:2px}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+small{display:block;font-size:14px;font-weight:400;color:var(--dim)}
+.key{display:grid;grid-template-columns:200px 1fr auto;gap:6px 18px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.key:last-child{border:0}
+.key b{font-weight:700}
+.key span{display:flex;gap:8px}
+.store{display:grid;grid-template-columns:1fr 1.2fr;gap:10px 44px;align-items:center}
+.bar{display:flex;height:26px;background:var(--line);margin:12px 0;overflow:hidden}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.facts b{display:block;font-size:22px;line-height:1.2}
+.dead{background:repeating-linear-gradient(45deg,var(--dim) 0 2px,transparent 2px 6px)}
+.sw{display:inline-block;width:12px;height:12px;margin-right:9px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:right;padding:9px 0 9px 10px;font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left;padding-left:0;overflow-wrap:anywhere}
+th{font-size:14px;font-weight:400;color:var(--dim)}
+.bucket td{font-weight:700}
+.sub td{color:var(--dim);padding-top:0}
+.sub td:first-child{padding-left:21px}
+details{border-bottom:1px solid var(--line)}
+summary{display:flex;flex-wrap:wrap;gap:2px 18px;padding:13px 0;cursor:pointer;font-weight:700;font-size:16px}
+summary::-webkit-details-marker{display:none}
+summary span{margin-left:auto;font-weight:400;font-size:15px;color:var(--dim)}
+summary::after{content:"Change";color:var(--a);font-size:15px;width:56px;text-align:right}
+details[open]>summary::after{content:"Close"}
+.field{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 18px;align-items:center;padding:8px 0}
+.field:last-child{padding-bottom:18px}
+.field>label{font-weight:700}
+.in{display:flex;align-items:center;gap:8px}
+input{font:inherit;font-size:16px;color:inherit;background:var(--bg);border:0;border-bottom:1px solid var(--dim);min-height:38px;padding:0 10px}
+input[type=text]{width:100%}
+input[type=number]{width:110px}
+[role=switch]{appearance:none;width:48px;min-height:28px;height:28px;border-radius:99px;border:0;background:#8a8a8a;position:relative;margin:0;padding:0;cursor:pointer}
+[role=switch]::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff}
+[role=switch]:checked{background:var(--a)}
+[role=switch]:checked::after{left:23px}
+#names li{display:flex;justify-content:space-between;align-items:center;padding:3px 0}
+#error,#name-error{color:var(--bad)}
+.save{position:fixed;inset:auto 0 0;padding:12px 20px;background:#1c1b1b;color:#f2f2f2;border-top:1px solid #444;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:center}
+.save #discard{color:#f2f2f2;border-color:#f2f2f2}
+.save #error{color:#ff9b9b}
+@media(max-width:700px){.key,.field,.store{grid-template-columns:1fr}summary span{margin:0;order:3;flex-basis:100%}summary::after{margin-left:auto}}
+</style>
+<header><h1>pbs-s3d</h1><p id="status" role="status">Loading</p></header>
+<main hidden>
+<p class="alert" id="alert" role="alert" hidden></p>
+<section><h2>Connect PBS</h2><div id="keys"></div></section>
+<section><h2>Buckets</h2><div class="store"><div><div class="bar" id="bar" role="img"></div><div class="facts" id="facts"></div></div>
+<table><thead><tr><th>Bucket</th><th>Objects</th><th>Size</th></tr></thead><tbody id="usage"></tbody></table></div></section>
+<section><h2>Settings</h2><form id="form">
+<details><summary>Buckets and region <span id="sum-buckets"></span></summary>
+<div class="field"><label for="name">Buckets<small>Removing one hides its backups, but does not delete them</small></label><div><ul id="names"></ul><div class="in"><input type="text" id="name" placeholder="new-bucket" autocomplete="off"><button type="button" id="add">Add</button></div><p id="name-error" role="alert"></p></div></div>
+<div class="field"><label for="region">Region<small>Must be the same in PBS</small></label><div class="in"><input type="text" id="region" required></div></div></details>
+<details><summary>Limits <span id="sum-limits"></span></summary>
+<div class="field"><label for="upload_memory">Memory for uploads<small>Further uploads wait when it is used up. The container has 1 GB in total.</small></label><div class="in"><input type="number" id="upload_memory" min="1" max="512" required>MiB</div></div>
+<div class="field"><label for="download_memory">Memory for downloads<small>Further downloads wait when it is used up</small></label><div class="in"><input type="number" id="download_memory" min="1" max="256" required>MiB</div></div>
+<div class="field"><label for="connections">Connections<small>Most clients connected at the same time</small></label><div class="in"><input type="number" id="connections" min="1" max="100000" required></div></div>
+<div class="field"><label for="header_timeout">Close idle connections after</label><div class="in"><input type="number" id="header_timeout" min="1" max="4294967295" required>seconds</div></div>
+<div class="field"><label for="progress_timeout">Drop stalled transfers after<small>When a client sends or reads almost nothing</small></label><div class="in"><input type="number" id="progress_timeout" min="1" max="4294967295" required>seconds</div></div></details>
+<details><summary>Freeing space <span id="sum-space"></span></summary>
+<div class="field"><label for="compaction">Free space automatically<small>Rewrites files that are mostly deleted data</small></label><div class="in"><input type="checkbox" role="switch" id="compaction"></div></div>
+<div class="field"><label for="rate">Speed limit<small>So that other work on the array stays fast</small></label><div class="in"><input type="number" id="rate" min="1" max="100000" required>MiB per second</div></div>
+<div class="field"><label for="idle">Start after<small>Time without uploads</small></label><div class="in"><input type="number" id="idle" min="1" max="4294967295" required>seconds</div></div></details>
+<div class="save" id="save" hidden><span id="error" role="alert"></span><span id="hint">Saving restarts the server. Running backups are interrupted.</span><button type="button" id="discard">Discard</button><button class="main" id="submit">Save and restart</button></div>
+</form></section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const NUMBERS = ["upload_memory", "download_memory", "connections", "header_timeout", "progress_timeout", "rate", "idle"];
+const COLOURS = ["#ff8c2f", "#e22828", "#b58900", "#8c5a3c", "#d9698f", "#7a7a7a"];
+let state, names;
+
+// Text from the server is only ever set as text, never as HTML.
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const number = n => n.toLocaleString("en-US");
+const size = bytes => {
+  const units = ["bytes", "kB", "MB", "GB", "TB", "PB"];
+  let unit = 0;
+  while (bytes >= 999.5 && unit < units.length - 1) { bytes /= 1000; unit++; }
+  return `${unit && bytes < 10 ? bytes.toFixed(2) : unit && bytes < 100 ? bytes.toFixed(1) : Math.round(bytes)} ${units[unit]}`;
+};
+const duration = s => {
+  for (const [name, length] of [["day", 86400], ["hour", 3600], ["minute", 60]]) {
+    const n = Math.floor(s / length);
+    if (n) return `${n} ${name}${n > 1 ? "s" : ""}`;
+  }
+  return "less than a minute";
+};
+
+async function copy(text) {
+  // Browsers offer the clipboard only over HTTPS, hence the second way.
+  if (navigator.clipboard && isSecureContext) return navigator.clipboard.writeText(text);
+  const area = el("textarea", {value: text});
+  area.style.cssText = "position:fixed;opacity:0";
+  document.body.append(area);
+  area.select();
+  const copied = document.execCommand("copy");
+  area.remove();
+  if (!copied) throw new Error();
+}
+
+function showKeys() {
+  const rows = [["Address", location.hostname.replace(/^\[|\]$/g, "")], ["Port", String(state.port), "If you changed it in the container, use that one"],
+    ["Access key", state.access_key], ["Secret key", state.secret_key], ["Fingerprint", state.fingerprint]];
+  $("keys").replaceChildren(...rows.map(([label, value, hint]) => {
+    const secret = label === "Secret key", dots = "•".repeat(32);
+    const shown = el("code", {textContent: secret ? dots : value}), buttons = el("span");
+    if (secret) {
+      const show = el("button", {type: "button", textContent: "Show", ariaLabel: "Show secret key"});
+      show.onclick = () => {
+        const hide = show.textContent === "Hide";
+        shown.textContent = hide ? dots : value;
+        show.textContent = hide ? "Show" : "Hide";
+        show.ariaLabel = `${show.textContent} secret key`;
+      };
+      buttons.append(show);
+    }
+    const button = el("button", {type: "button", textContent: "Copy", ariaLabel: `Copy ${label.toLowerCase()}`});
+    button.onclick = async () => {
+      try { await copy(value); button.textContent = "Copied"; } catch { button.textContent = "Failed"; shown.textContent = value; }
+      setTimeout(() => button.textContent = "Copy", 1500);
+    };
+    buttons.append(button);
+    const name = el("b", {textContent: label});
+    if (hint) name.append(el("small", {textContent: hint}));
+    return el("div", {className: "key"}, name, shown, buttons);
+  }));
+}
+
+function showStorage() {
+  const dead = Math.max(0, state.file_bytes - state.live_bytes), total = state.usage.reduce((sum, b) => sum + b.bytes, 0);
+  const buckets = state.settings.buckets.filter(name => !state.usage.some(b => b.name === name))
+    .map(name => ({name, objects: 0, bytes: 0, datastores: []})).concat(state.usage).sort((a, b) => b.bytes - a.bytes);
+  const part = (bytes, colour) => {
+    const node = el("i", {className: colour ? "" : "dead"});
+    node.style.width = `${100 * bytes / (total + dead || 1)}%`;
+    if (colour) node.style.background = colour;
+    return node;
+  };
+  const colour = i => COLOURS[i % COLOURS.length];
+  $("bar").replaceChildren(...buckets.map((b, i) => part(b.bytes, colour(i))), part(dead));
+  $("bar").ariaLabel = [...buckets.map(b => `${b.name} ${size(b.bytes)}`), `deleted data and gaps ${size(dead)}`].join(", ");
+  const facts = [[size(total), "of backups"], [number(state.usage.reduce((sum, b) => sum + b.objects, 0)), "objects"],
+    [number(state.files), "files on the array"], [state.free_bytes === null ? "Unknown" : size(state.free_bytes), "left on the share"]];
+  $("facts").replaceChildren(...facts.map(([value, label]) => el("p", {}, el("b", {textContent: value}), label)));
+  const row = (kind, first, ...cells) => el("tr", {className: kind}, el("td", {}, ...first), ...cells.map(textContent => el("td", {textContent})));
+  const swatch = i => {
+    const node = el("i", {className: i === undefined ? "sw dead" : "sw"});
+    if (i !== undefined) node.style.background = colour(i);
+    return node;
+  };
+  $("usage").replaceChildren(...buckets.flatMap((b, i) => {
+    const first = [swatch(i), b.name];
+    if (!state.settings.buckets.includes(b.name)) first.push(el("small", {textContent: "Not in the settings, so PBS cannot see it"}));
+    return [row("bucket", first, number(b.objects), size(b.bytes)), ...b.datastores.map(d => row("sub", [d.name], number(d.chunks), size(d.bytes)))];
+  }), row("", [swatch(), "Deleted data and gaps"], "", size(dead)));
+}
+
+function showState() {
+  $("status").textContent = `Running for ${duration(state.uptime)}`;
+  const problems = [];
+  if (state.read_only) problems.push("The store is read-only because writing failed. Restores still work. Look at the container's log.");
+  if (state.damaged_reads) problems.push(`Damaged data was read ${number(state.damaged_reads)} times. Verify the datastore in PBS.`);
+  $("alert").textContent = problems.join(" ");
+  $("alert").hidden = !problems.length;
+  showStorage();
+}
+
+function summaries() {
+  const value = id => $(id).value;
+  $("sum-buckets").textContent = `${names.join(", ")} in ${value("region")}`;
+  $("sum-limits").textContent = `${value("upload_memory")} MiB up, ${value("download_memory")} MiB down, ${value("connections")} connections`;
+  $("sum-space").textContent = $("compaction").checked ? `On, up to ${value("rate")} MiB per second` : "Off";
+}
+
+function current() {
+  const settings = {region: $("region").value.trim(), buckets: names, compaction: $("compaction").checked};
+  for (const id of NUMBERS) settings[id] = Number($(id).value);
+  return settings;
+}
+
+function changed() {
+  const now = current(), old = state.settings;
+  $("save").hidden = Object.keys(now).every(key => JSON.stringify(now[key]) === JSON.stringify(old[key]));
+  $("error").textContent = "";
+  summaries();
+}
+
+function showNames() {
+  $("names").replaceChildren(...names.map(name => {
+    const button = el("button", {type: "button", textContent: "Remove", ariaLabel: `Remove ${name}`, disabled: names.length < 2});
+    button.onclick = () => { names = names.filter(other => other !== name); showNames(); changed(); };
+    return el("li", {}, name, button);
+  }));
+}
+
+function showSettings() {
+  names = [...state.settings.buckets];
+  $("region").value = state.settings.region;
+  $("compaction").checked = state.settings.compaction;
+  for (const id of NUMBERS) $(id).value = state.settings[id];
+  $("name").value = $("name-error").textContent = "";
+  showNames();
+  changed();
+}
+
+function addName() {
+  const name = $("name").value.trim();
+  const error = !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name) ? "Use 3 to 63 small letters, digits, dots or hyphens."
+    : names.includes(name) ? "This bucket exists already." : "";
+  $("name-error").textContent = error;
+  if (error) return;
+  names.push(name);
+  $("name").value = "";
+  showNames();
+  changed();
+}
+
+async function load() {
+  const reply = await fetch("/api/state", {signal: AbortSignal.timeout(10000)});
+  if (!reply.ok) throw new Error(await reply.text());
+  state = await reply.json();
+}
+
+async function save(event) {
+  event.preventDefault();
+  // A name that was typed but not added is meant to be added.
+  if ($("name").value.trim()) { addName(); if ($("name-error").textContent) return; }
+  const busy = on => { $("submit").disabled = $("discard").disabled = on; $("submit").textContent = on ? "Restarting" : "Save and restart"; };
+  busy(true);
+  $("error").textContent = "";
+  const wanted = JSON.stringify(Object.entries(current()).sort());
+  try {
+    const reply = await fetch("/api/settings", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(current())});
+    if (!reply.ok) throw new Error(await reply.text());
+    $("status").textContent = "Restarting";
+    for (let tries = 0; ; tries++) {
+      await new Promise(done => setTimeout(done, 1000));
+      try {
+        await load();
+        if (JSON.stringify(Object.entries(state.settings).sort()) === wanted) break;
+      } catch { /* not back yet */ }
+      if (tries > 90) throw new Error("The server did not come back. Look at the container's log.");
+    }
+    showKeys();
+    showState();
+    showSettings();
+  } catch (error) {
+    $("error").textContent = error.message || "Saving failed.";
+  }
+  busy(false);
+}
+
+$("add").onclick = addName;
+$("name").onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); addName(); } };
+$("discard").onclick = showSettings;
+$("form").oninput = event => { if (event.target.id !== "name") changed(); };
+$("form").onsubmit = save;
+// Opens the folded part that contains a wrong value, or the browser could not show it.
+$("form").addEventListener("invalid", event => event.target.closest("details").open = true, true);
+
+const offline = () => $("status").textContent = "Not reachable";
+async function first() {
+  try {
+    await load();
+    showKeys();
+    showState();
+    showSettings();
+    document.querySelector("main").hidden = false;
+    setInterval(async () => {
+      if (document.hidden || $("submit").disabled) return;
+      try { await load(); showState(); } catch { offline(); }
+    }, 30000);
+  } catch { offline(); setTimeout(first, 3000); }
+}
+first();
+</script>
+</html>

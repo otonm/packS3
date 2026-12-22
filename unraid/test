@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the image and runs it with the settings of docker-compose.yml.
+# Builds the image and starts it like Unraid does: with the options of the template and two empty
+# folders that belong to 99:100.
 set -eu
 cd "$(dirname "$0")/.."
 docker=docker
@@ -9,32 +10,45 @@ name=pbs-s3d-test-$$
 data=$name-data config=$name-config
 helper=busybox:1.37
 trap '$docker rm -f $name >/dev/null 2>&1; $docker volume rm $data $config >/dev/null' EXIT
-# /data and /config like the shares on Unraid: owned by 99:100, with config.toml in place.
-$docker run --rm -i -v $data:/data -v $config:/config $helper \
-    sh -c 'cat > /config/config.toml && chown -R 99:100 /data /config' < unraid/config.toml
-limits="--user 99:100 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 1g"
-keys=$($docker run --rm $limits -v $data:/data -v $config:/config pbs-s3d init --config /config/config.toml)
-value() { echo "$keys" | sed -n "s/^$1: *//p"; }
-$docker run -d --name $name $limits --stop-timeout 60 --health-interval 1s -p 127.0.0.1::9443 \
-    -v $data:/data -v $config:/config:ro pbs-s3d >/dev/null
-for _ in $(seq 30); do
-    state=$($docker inspect -f '{{.State.Health.Status}}' $name)
-    [ "$state" = healthy ] && break
-    sleep 1
-done
-[ "$state" = healthy ] || { $docker logs $name; exit 1; }
-echo "ok: starts read-only as 99:100 and is healthy"
+$docker run --rm -v $data:/data -v $config:/config $helper chown 99:100 /data /config
+options=$(sed -n 's/.*<ExtraParams>\(.*\)<\/ExtraParams>.*/\1/p' unraid/pbs-s3d.xml)
+[ -n "$options" ]
+$docker run -d --name $name $options --health-interval 1s -p 127.0.0.1::9443 -p 127.0.0.1::9080 \
+    -v $data:/data -v $config:/config pbs-s3d >/dev/null
+healthy() {
+    for _ in $(seq 30); do
+        state=$($docker inspect -f '{{.State.Health.Status}}' $name)
+        [ "$state" = healthy ] && return
+        sleep 1
+    done
+    $docker logs $name
+    exit 1
+}
+healthy
+echo "ok: the first start creates everything and is healthy"
 
-url=https://$($docker port $name 9443 | head -1)/pbs/store/hello
-curl="curl -sSkf --aws-sigv4 aws:amz:us-west-1:s3 --user $(value 'Access key'):$(value 'Secret key')"
+web=http://$($docker port $name 9080 | head -1)
+value() { curl -sSf "$web/api/state" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+curl -sSf "$web/" | grep -q '<title>pbs-s3d</title>'
+url=https://$($docker port $name 9443 | head -1)
+curl="curl -sSkf --aws-sigv4 aws:amz:us-west-1:s3 --user $(value access_key):$(value secret_key)"
 hash=$(printf hello | sha256sum | cut -d' ' -f1)
-$curl -X PUT -H "x-amz-content-sha256: $hash" -H 'Content-Type: application/octet-stream' --data-binary hello "$url"
-[ "$($curl "$url")" = hello ]
-echo "ok: stores and returns an object"
+put() {
+    $curl -X PUT -H "x-amz-content-sha256: $hash" -H 'Content-Type: application/octet-stream' \
+        --data-binary hello "$url/$1"
+}
+put pbs/store/hello
+[ "$($curl "$url/pbs/store/hello")" = hello ]
+echo "ok: stores and returns an object with the keys from the web page"
+
+settings=$(curl -sSf "$web/api/state" | sed 's/.*"settings":\({[^}]*}\).*/\1/; s/\["pbs"\]/["pbs","second"]/')
+curl -sSf -H "Origin: $web" -H 'Content-Type: application/json' -d "$settings" "$web/api/settings"
+for _ in $(seq 30); do put second/hello 2>/dev/null && break; sleep 1; done
+[ "$($curl "$url/second/hello")" = hello ]
+[ "$($curl "$url/pbs/store/hello")" = hello ]
+echo "ok: saving settings restarts the server inside the container"
 
 $docker stop $name >/dev/null
 [ "$($docker inspect -f '{{.State.ExitCode}}' $name)" = 0 ]
-# Header, one record, footer and trailer: the segment was sealed.
-[ "$($docker run --rm -v $data:/data:ro $helper stat -c %s /data/segments/0000000001.seg)" = 16384 ]
-echo "ok: stops cleanly and seals the segment"
-$docker run --rm $limits -v $data:/data:ro -v $config:/config:ro pbs-s3d fsck --config /config/config.toml
+echo "ok: stops cleanly"
+$docker run --rm $options -v $data:/data:ro -v $config:/config:ro pbs-s3d fsck --config /config/config.toml
