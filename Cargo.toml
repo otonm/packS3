@@ -16,7 +16,7 @@ store = { path = "crates/store" }
 testkit = { path = "crates/testkit" }
 anyhow = "1"
 async-trait = "0.1"
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 bytes = "1.12"
 crc32c = "0.6"
 futures = { version = "0.3", default-features = false, features = ["std"] }
@@ -27,7 +27,6 @@ hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "tokio"] }
 http-body-util = "0.1"
 jiff = "0.2"
-mimalloc = { version = "0.1", default-features = false }
 parking_lot = "0.13"
 proptest = "1.12"
 s3s = "0.17"

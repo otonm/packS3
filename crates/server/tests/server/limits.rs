@@ -37,8 +37,7 @@ async fn i9_200_parallel_uploads_stay_within_the_memory_limit() {
         assert_eq!(upload.await.unwrap().unwrap().status, 200);
     }
     let peak = server.proc("status", "VmHWM") / 1024;
-    // The bodies alone are 200 MiB. 16 MiB are for them, 64 KiB for each connection,
-    // and the allocator keeps some for each thread.
+    // The bodies alone are 200 MiB. 16 MiB are for them, 64 KiB for each connection.
     assert!(peak - start < 80, "from {start} to {peak} MiB");
 }
 

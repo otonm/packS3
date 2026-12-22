@@ -96,9 +96,9 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **Why:** it looks the same after a normal crash. Damage anywhere else is certain and gives exit code 1.
 - **Invariant:** I7.
 
-## 2026-12-22: memory kept by the allocator
-- **What:** `mimalloc` stays for now, as planned. In a test with 200 uploads and 4 threads it kept up to 50 MiB, the system's allocator 14 MiB.
-- **Why:** the amount is limited by the number of threads. The performance test decides, because it shows the speed too.
+## 2026-12-22: no `mimalloc`
+- **What:** the allocator of the C library is used, against the plan.
+- **Why:** measured with `pbs-load`. For chunks of 4 MiB the speed was the same within the noise, with 33 to 38 MiB of memory at most instead of 59 to 95. For objects of 500 bytes `mimalloc` was about 15 % faster, but at 20,000 objects per second, which PBS never sends.
 - **Invariant:** I9.
 
 ## 2026-12-22: no image scanner

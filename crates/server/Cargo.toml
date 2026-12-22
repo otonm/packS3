@@ -23,7 +23,6 @@ http-body.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-mimalloc.workspace = true
 parking_lot.workspace = true
 rcgen.workspace = true
 rustix = { workspace = true, features = ["rand"] }
