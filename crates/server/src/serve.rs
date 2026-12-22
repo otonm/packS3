@@ -1,0 +1,225 @@
+//! `pbs-s3d serve`: accepts connections and hands requests to the S3 layer.
+
+use crate::admin::{self, Requests};
+use crate::config::{Config, Credentials, check_private};
+use crate::progress::{Connection, Polite, Upload};
+use anyhow::{Context, anyhow};
+use http::{Request, StatusCode};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
+use parking_lot::Mutex;
+use s3s::service::S3Service;
+use s3s::{Body, HttpResponse};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use store::{RealFs, Store};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Semaphore;
+use tokio::time::{sleep, timeout};
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::pki_types::pem::PemObject;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio_rustls::rustls::{ServerConfig, crypto, version};
+
+/// Threads that read from the disks.
+const READERS: usize = 8;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time for running requests to finish at shutdown.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+/// Files that were not read for this long are closed.
+const IDLE_FILES: Duration = Duration::from_mins(1);
+/// Least time between two log lines about refused requests.
+const REFUSAL_INTERVAL: Duration = Duration::from_secs(1);
+
+pub(crate) fn run(config: &Config, accept_missing: bool) -> anyhow::Result<()> {
+    let credentials = Credentials::load(&config.credentials_file)?;
+    let tls = TlsAcceptor::from(Arc::new(tls_config(config)?));
+    let region = s3s::region::Region::new(config.region.as_str().into())
+        .map_err(|_| anyhow!("{:?} is not a valid region", config.region))?;
+
+    let options = store::Options {
+        accept_missing,
+        ..store::Options::default()
+    };
+    let store = Store::open(RealFs::new(&config.data_dir), options)
+        .with_context(|| format!("cannot open the store in {}", config.data_dir.display()))?;
+    let store = Arc::new(store);
+    let options = s3api::Options {
+        region,
+        buckets: config.buckets.clone(),
+        access_key: credentials.access_key,
+        secret_key: credentials.secret_key,
+        upload_memory: config.limits.upload_memory,
+        download_memory: config.limits.download_memory,
+    };
+    let server = Arc::new(Server {
+        s3: s3api::service(Arc::clone(&store), options),
+        tls,
+        requests: Arc::default(),
+        last_refusal: Mutex::new(None),
+        header_timeout: config.limits.header_timeout,
+        progress_timeout: config.limits.progress_timeout,
+    });
+
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cores.min(4))
+        .max_blocking_threads(READERS)
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(accept(&server, &store, config));
+    // Reads that are still running are not waited for. They cannot do any harm.
+    runtime.shutdown_background();
+    store.shutdown();
+    tracing::info!("stopped");
+    result
+}
+
+fn tls_config(config: &Config) -> anyhow::Result<ServerConfig> {
+    let (cert, key) = (&config.tls_cert, &config.tls_key);
+    check_private(key)?;
+    let certs = CertificateDer::pem_file_iter(cert).and_then(Iterator::collect);
+    let certs: Vec<_> = certs.with_context(|| cert.display().to_string())?;
+    let key = PrivateKeyDer::from_pem_file(key).with_context(|| key.display().to_string())?;
+    #[allow(
+        deprecated,
+        reason = "only lacks post-quantum key exchange, and needs no C++ or CMake"
+    )]
+    let provider = crypto::ring::default_provider();
+    let mut tls = ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&version::TLS13])?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(tls)
+}
+
+struct Server {
+    s3: S3Service,
+    tls: TlsAcceptor,
+    requests: Arc<Requests>,
+    last_refusal: Mutex<Option<Instant>>,
+    header_timeout: Duration,
+    progress_timeout: Duration,
+}
+
+/// Serves until a signal arrives and running requests are finished.
+async fn accept(
+    server: &Arc<Server>,
+    store: &Arc<Store<RealFs>>,
+    config: &Config,
+) -> anyhow::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let listener = TcpListener::bind(config.listen).await;
+    let listener = listener.with_context(|| config.listen.to_string())?;
+    let admin_address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.admin_port));
+    let admin = TcpListener::bind(admin_address).await;
+    let admin = admin.with_context(|| admin_address.to_string())?;
+    let (address, admin_address) = (listener.local_addr()?, admin.local_addr()?);
+    tracing::info!(%address, admin = %admin_address, "listening");
+
+    let requests = Arc::clone(&server.requests);
+    tokio::spawn(admin::serve(admin, store.reader().clone(), requests));
+    tokio::spawn(close_idle_files(Arc::clone(store)));
+
+    let free = Arc::new(Semaphore::new(config.limits.connections));
+    let connections = GracefulShutdown::new();
+    let serve = async {
+        // Clients over the limit wait in the listener's queue.
+        while let Ok(permit) = Arc::clone(&free).acquire_owned().await {
+            let (stream, peer) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    tracing::warn!(%error, "cannot accept a connection");
+                    sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            let (server, watcher) = (Arc::clone(server), connections.watcher());
+            tokio::spawn(async move {
+                let serve = async |stream| {
+                    let service = {
+                        let server = Arc::clone(&server);
+                        service_fn(move |request| Arc::clone(&server).reply(request, peer.ip()))
+                    };
+                    let connection = http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(server.header_timeout)
+                        .serve_connection(TokioIo::new(stream), service);
+                    watcher.watch(connection).await
+                };
+                match server.handshake(stream).await {
+                    Ok(stream) => {
+                        if let Err(error) = serve(stream).await {
+                            tracing::debug!(%peer, %error, "connection ended");
+                        }
+                    }
+                    Err(error) => tracing::debug!(%peer, %error, "no TLS connection"),
+                }
+                drop(permit);
+            });
+        }
+    };
+    tokio::select! {
+        () = serve => {}
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+    tracing::info!("stopping");
+    drop(listener);
+    if timeout(SHUTDOWN_TIMEOUT, connections.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!("some requests did not finish in time");
+    }
+    Ok(())
+}
+
+impl Server {
+    async fn handshake(&self, stream: TcpStream) -> std::io::Result<Polite> {
+        stream.set_nodelay(true)?;
+        let stream = Connection::new(stream, self.progress_timeout);
+        let stream = timeout(HANDSHAKE_TIMEOUT, self.tls.accept(stream)).await??;
+        Ok(Polite(stream))
+    }
+
+    async fn reply(
+        self: Arc<Self>,
+        request: Request<Incoming>,
+        peer: IpAddr,
+    ) -> Result<HttpResponse, s3s::StdError> {
+        let method = request.method().clone();
+        let limit = self.progress_timeout;
+        let request = request.map(|body| Body::http_body_unsync(Upload::new(body, limit)));
+        let response = self.s3.call(request).await;
+        let response = response.map_err(s3s::HttpError::into_std_error)?;
+        self.requests.count(&method, response.status());
+        if response.status() == StatusCode::FORBIDDEN {
+            self.log_refusal(peer);
+        }
+        Ok(response)
+    }
+
+    fn log_refusal(&self, peer: IpAddr) {
+        let mut last = self.last_refusal.lock();
+        if last.is_none_or(|last| last.elapsed() >= REFUSAL_INTERVAL) {
+            *last = Some(Instant::now());
+            tracing::warn!(%peer, "refused a request with wrong or missing credentials");
+        }
+    }
+}
+
+/// Lets the disks sleep when nothing is read.
+async fn close_idle_files(store: Arc<Store<RealFs>>) {
+    loop {
+        sleep(IDLE_FILES).await;
+        let _open = store.reader().close_idle_files(IDLE_FILES);
+    }
+}

@@ -24,7 +24,7 @@ hmac = "0.13"
 http = "1.4"
 http-body = "1"
 hyper = { version = "1.13", features = ["http1", "server"] }
-hyper-util = { version = "0.1.22", features = ["server-graceful", "tokio"] }
+hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "tokio"] }
 http-body-util = "0.1"
 jiff = "0.2"
 mimalloc = { version = "0.1", default-features = false }

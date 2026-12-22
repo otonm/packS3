@@ -148,6 +148,7 @@ impl<V: Vfs> Engine<V> {
             }
         }
         engine.maintain();
+        engine.count_segments();
         Ok(engine)
     }
 

@@ -335,3 +335,27 @@ fn deletes_survive_several_restarts() {
         engine.close();
     }
 }
+
+#[test]
+fn stats_describe_the_segments() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), &[1; 1000]);
+    put_new(&mut engine, &chunk(2), &[2; 1000]);
+    let one = engine.reader().stats();
+    assert_eq!((one.batches, one.operations, one.segments), (2, 2, 1));
+    // The header and one block for each batch.
+    assert_eq!(one.segment_bytes, 3 * 4096);
+    assert!((2000..2400).contains(&one.live_bytes), "{one:?}");
+    delete(&mut engine, &chunk(1));
+    let two = engine.reader().stats();
+    assert_eq!(two.live_bytes * 2, one.live_bytes);
+    assert_eq!(two.segment_bytes, one.segment_bytes);
+    // The same after a start, except for the new footer: two more blocks.
+    let again = open(&fs.crash(1)).reader().stats();
+    assert_eq!((again.batches, again.live_bytes), (0, two.live_bytes));
+    engine.close();
+    let again = open(&fs).reader().stats();
+    assert_eq!(again.segment_bytes, one.segment_bytes + 2 * 4096);
+    assert_eq!(again.live_bytes, two.live_bytes);
+}

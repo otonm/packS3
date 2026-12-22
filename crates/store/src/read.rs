@@ -25,6 +25,26 @@ pub(crate) struct Shared<V: Vfs> {
     pub(crate) read_only: AtomicBool,
     handles: Mutex<BTreeMap<u64, Handle<V::File>>>,
     damaged_reads: AtomicU64,
+    pub(crate) stats: Mutex<Stats>,
+}
+
+/// Numbers for monitoring, as of the last batch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Batches committed since the start.
+    pub batches: u64,
+    /// Operations in them.
+    pub operations: u64,
+    /// Time spent on them.
+    pub commit_time: Duration,
+    /// Part of it spent waiting for new records to reach the disk.
+    pub sync_time: Duration,
+    /// Segments that hold records.
+    pub segments: u64,
+    /// Their size.
+    pub segment_bytes: u64,
+    /// Bytes in them that are still needed.
+    pub live_bytes: u64,
 }
 
 struct Handle<F> {
@@ -61,6 +81,7 @@ impl<V: Vfs> Shared<V> {
             read_only: AtomicBool::new(false),
             handles: Mutex::new(BTreeMap::new()),
             damaged_reads: AtomicU64::new(0),
+            stats: Mutex::new(Stats::default()),
         }
     }
 
@@ -216,6 +237,12 @@ impl<V: Vfs> Reader<V> {
     #[must_use]
     pub fn damaged_reads(&self) -> u64 {
         self.shared.damaged_reads.load(Ordering::Relaxed)
+    }
+
+    /// Numbers for monitoring.
+    #[must_use]
+    pub fn stats(&self) -> Stats {
+        *self.shared.stats.lock()
     }
 
     /// Closes files that were not read for `age`, so that disks can stop. Returns how many stay

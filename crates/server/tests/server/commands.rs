@@ -55,8 +55,8 @@ fn serve_refuses_unsafe_or_wrong_setups() {
         std::fs::set_permissions(home.path(name), open).unwrap();
         refused(&home, "0600");
     }
-    refused(&Home::new("typo = 1"), "typo");
-    refused(&Home::new("upload_memory = \"much\""), "upload_memory");
+    refused(&Home::empty("typo = 1"), "typo");
+    refused(&Home::empty("upload_memory = \"much\""), "upload_memory");
     // The data directory stays empty until `init`.
     let home = Home::new("");
     std::fs::rename(home.path("data"), home.path("away")).unwrap();

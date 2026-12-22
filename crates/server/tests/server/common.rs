@@ -151,6 +151,7 @@ impl Server {
     }
 
     pub(crate) async fn connect_tls(&self, alpn: &[u8]) -> std::io::Result<TlsStream<TcpStream>> {
+        #[allow(deprecated, reason = "the server uses the same")]
         let provider = Arc::new(ring::default_provider());
         let verifier = Pinned {
             fingerprint: self.fingerprint.clone(),

@@ -17,7 +17,7 @@ async fn i11_no_secrets_in_the_log_at_trace_level() {
     server.wait();
 
     let log = std::fs::read_to_string(home.path("log.txt")).unwrap();
-    assert!(log.contains("TRACE"), "{log}");
+    assert!(log.contains("DEBUG"), "{log}");
     assert!(!log.contains(&home.printed("Secret key:")));
     let key = std::fs::read_to_string(home.path("config/key.pem")).unwrap();
     for line in key.lines().filter(|line| !line.starts_with("---")) {

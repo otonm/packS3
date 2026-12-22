@@ -3,6 +3,7 @@
 use crate::common::{Home, Server, chunk};
 use bytes::Bytes;
 use http::Method;
+use std::fmt::Write;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -15,7 +16,7 @@ fn head(server: &Server, method: Method, path: &str, body: &Bytes) -> String {
     let request = server.client.request(method, path, &[], &[], body);
     let mut text = format!("{} {} HTTP/1.1\r\n", request.method(), request.uri());
     for (name, value) in request.headers() {
-        text.push_str(&format!("{name}: {}\r\n", value.to_str().unwrap()));
+        write!(text, "{name}: {}\r\n", value.to_str().unwrap()).unwrap();
     }
     text + "\r\n"
 }

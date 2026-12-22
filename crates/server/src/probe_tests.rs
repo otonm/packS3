@@ -133,7 +133,7 @@ fn benchmark_measures_and_cleans_up() {
     let dir = tempfile::tempdir().unwrap();
     let result = bench(&RealFs::new(dir.path()), 8192, 5).unwrap();
     assert_eq!(result.syncs.len(), 5);
-    assert!(result.elapsed >= result.syncs.iter().sum());
+    assert!(result.elapsed >= result.syncs.iter().sum::<Duration>());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 

@@ -29,7 +29,7 @@ pub use commit::{Engine, Op, Options, PutMode, PutOutcome, Reply};
 pub use error::{OpenError, StoreError};
 pub use index::{ListEntry, ListPage};
 pub use key::{InvalidKey, MAX_KEY_LEN, ObjectKey};
-pub use read::{Object, ObjectInfo, Reader};
+pub use read::{Object, ObjectInfo, Reader, Stats};
 pub use realfs::{RealFile, RealFs};
 pub use recovery::create_store;
 pub use store::{QUEUE_LEN, Store};

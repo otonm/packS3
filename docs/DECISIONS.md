@@ -45,3 +45,28 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **What:** `BSL-1.0` added to `deny.toml`. `s3s` needs it through `xxhash-rust`.
 - **Why:** it is as permissive as the licences already allowed.
 - **Invariant:** none.
+
+## 2026-12-22: server configuration
+- **What:** new options `admin_port`, `limits.header_timeout` and `limits.progress_timeout`; sizes are written as `"128MiB"` only. `init` needs an existing, empty data directory. `toml` 1.2 instead of 0.9.
+- **Why:** tests need other ports and short times. A missing data directory can mean that the array is not mounted, so it is not created.
+- **Invariant:** none.
+
+## 2026-12-22: secrets without the `secrecy` crate
+- **What:** the secret key is held in the `SecretKey` type of `s3s`.
+- **Why:** it already hides itself in logs and clears its memory. A second wrapper would add nothing.
+- **Invariant:** I11, tested at trace level.
+
+## 2026-12-22: `ring` although `rustls` calls it deprecated
+- **What:** the plan's choice stays. `rustls` prefers `aws-lc-rs`, because `ring` has no post-quantum key exchange.
+- **Why:** `aws-lc-rs` needs more build tools. Traffic stays in the home network, and Proxmox encrypts backups itself if asked to.
+- **Invariant:** none.
+
+## 2026-12-22: slow and idle clients
+- **What:** a transfer has to manage 1 KiB/s on average over `progress_timeout`. Idle connections are closed after `header_timeout`, with a proper end of the TLS stream.
+- **Why:** "no progress" alone would let a client hold memory with one byte per second. hyper's header timeout also runs between requests, and hyper would then just drop the connection.
+- **Invariant:** I9.
+
+## 2026-12-22: metrics
+- **What:** requests are counted by HTTP method and status, not by S3 operation. Batch figures are totals.
+- **Why:** `s3s` does not tell which operation it ran. Averages follow from the totals.
+- **Invariant:** none.

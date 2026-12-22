@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Failed batches in a row after which the store becomes read-only.
 const MAX_FAILED_BATCHES: u32 = 3;
@@ -238,6 +238,8 @@ impl<V: Vfs> Engine<V> {
 
     /// Applies operations strictly in order, with one sync for all of them, then replies.
     pub fn apply_batch(&mut self, ops: Vec<Op>) {
+        let start = Instant::now();
+        let count = u64::try_from(ops.len()).unwrap_or(0);
         let mut plan = Plan::default();
         let mut replies: Vec<Reply<()>> = Vec::new();
         let mtime = u32::try_from(unix_time()).unwrap_or(u32::MAX);
@@ -273,6 +275,21 @@ impl<V: Vfs> Engine<V> {
             reply(result.clone());
         }
         self.maintain();
+        {
+            let mut stats = self.shared.stats.lock();
+            stats.batches = stats.batches.saturating_add(1);
+            stats.operations = stats.operations.saturating_add(count);
+            stats.commit_time = stats.commit_time.saturating_add(start.elapsed());
+        }
+        self.count_segments();
+    }
+
+    /// Updates the numbers about segments.
+    pub(crate) fn count_segments(&self) {
+        let mut stats = self.shared.stats.lock();
+        stats.segments = u64::try_from(self.segments.len()).unwrap_or(u64::MAX);
+        stats.segment_bytes = self.segments.values().map(|info| info.size).sum();
+        stats.live_bytes = self.segments.values().map(|info| info.live_bytes).sum();
     }
 
     fn plan_put(
@@ -418,7 +435,13 @@ impl<V: Vfs> Engine<V> {
         let segment = u32::try_from(active.id).map_err(io::Error::other)?;
 
         let written = active.file.write_all_vectored_at(&bufs, active.end);
-        if let Err(error) = written.and_then(|()| active.file.sync_all()) {
+        let start = Instant::now();
+        let written = written.and_then(|()| active.file.sync_all());
+        {
+            let mut stats = self.shared.stats.lock();
+            stats.sync_time = stats.sync_time.saturating_add(start.elapsed());
+        }
+        if let Err(error) = written {
             tracing::error!(segment = active.id, %error, "write failed, abandoning the segment");
             self.abandon(active.id, &records);
             return Err(error);
