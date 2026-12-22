@@ -1,3 +1,4 @@
+use super::ProblemKind::{Damaged, Missing};
 use super::*;
 use std::io::Write;
 use std::net::TcpStream;
@@ -55,7 +56,6 @@ fn verify_reports_missing_torn_and_altered_records() {
 
     let found = verify(&fs, SMALL, &acks).unwrap();
     let found: Vec<_> = found.iter().map(|p| (p.ack.number, p.kind)).collect();
-    use ProblemKind::{Damaged, Missing};
     assert_eq!(
         found,
         [
