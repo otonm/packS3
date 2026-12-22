@@ -75,6 +75,8 @@ pub(crate) struct Loaded {
     /// Part of the segment is damaged or cannot be read. The missing records may come back, for
     /// example with a repaired disk, so the file must not be removed just because it looks empty.
     pub(crate) incomplete: bool,
+    /// Incomplete, or without the footer it once had.
+    pub(crate) damaged: bool,
     /// Last batch number, if the segment has no usable footer.
     pub(crate) unsealed: Option<u32>,
 }
@@ -129,7 +131,8 @@ pub(crate) fn load(
     let report = scan_segment(&file, seed).map_err(error())?;
     let last_batch = report.last_batch();
     let incomplete = report.damaged_areas > 0 || report.unreadable_blocks > 0;
-    if incomplete || all_durable {
+    let damaged = incomplete || all_durable;
+    if damaged {
         let (areas, unreadable) = (report.damaged_areas, report.unreadable_blocks);
         tracing::error!(segment = id, areas, unreadable, "this segment is damaged");
     } else if report.torn_tail {
@@ -138,12 +141,13 @@ pub(crate) fn load(
             "the last write to this segment was interrupted"
         );
     }
-    if report.records.is_empty() && !incomplete && !all_durable {
+    if report.records.is_empty() && !damaged {
         return Ok(None);
     }
     let mut loaded = Loaded {
         size,
         incomplete,
+        damaged,
         unsealed: Some(last_batch),
         ..Loaded::default()
     };

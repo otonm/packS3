@@ -177,6 +177,32 @@ async fn small_segments_are_merged_unless_switched_off() {
     }
 }
 
+#[tokio::test]
+async fn fsck_finds_damage() {
+    let home = Home::new("");
+    let mut server = home.start();
+    let mut connection = server.connect().await;
+    connection.put(&chunk(1), vec![1; 5000]).await.unwrap();
+    assert!(!home.run("fsck").status.success(), "in use");
+    server.terminate();
+    server.wait();
+    let output = home.run("fsck");
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("1 objects"), "{text}");
+    let path = home.path("data/segments/0000000001.seg");
+    let mut segment = std::fs::read(&path).unwrap();
+    segment[4096 + 2000] ^= 1;
+    std::fs::write(&path, segment).unwrap();
+    let output = home.run("fsck");
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains(chunk(1).trim_start_matches("/pbs/")),
+        "{text}"
+    );
+}
+
 /// I10: an idle server lets the disks sleep.
 #[tokio::test]
 async fn i10_no_disk_access_when_idle() {

@@ -45,6 +45,11 @@ enum Command {
         #[arg(long, default_value_t = LevelFilter::INFO)]
         log_level: LevelFilter,
     },
+    /// Read everything in a store that is not in use, and list what is damaged. Changes nothing.
+    Fsck {
+        #[arg(long)]
+        config: PathBuf,
+    },
     /// Ask a running server whether it works.
     Healthcheck {
         /// Its `admin_port`.
@@ -67,9 +72,21 @@ fn main() -> anyhow::Result<()> {
             start_logging(log_level);
             serve::run(&config::Config::load(&config)?, accept_missing_segments)
         }
+        Command::Fsck { config } => fsck(&config::Config::load(&config)?),
         Command::Healthcheck { port } => admin::healthcheck(port),
         Command::Probe(command) => probe::run(command),
     }
+}
+
+fn fsck(config: &config::Config) -> anyhow::Result<()> {
+    let mut problems = 0_u64;
+    let objects = store::fsck(store::RealFs::new(&config.data_dir), &mut |problem| {
+        problems = problems.saturating_add(1);
+        say(&problem);
+    })?;
+    say(&format!("{objects} objects, {problems} problems"));
+    anyhow::ensure!(problems == 0, "the store is damaged");
+    Ok(())
 }
 
 fn start_logging(level: LevelFilter) {

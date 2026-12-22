@@ -14,6 +14,7 @@ mod compact;
 mod deletelog;
 mod error;
 mod format;
+mod fsck;
 #[doc(hidden)]
 pub mod fuzzing;
 mod index;
@@ -28,6 +29,7 @@ mod vfs;
 
 pub use commit::{Engine, Op, Options, PutMode, PutOutcome, Reply};
 pub use error::{OpenError, StoreError};
+pub use fsck::fsck;
 pub use index::{ListEntry, ListPage};
 pub use key::{InvalidKey, MAX_KEY_LEN, ObjectKey};
 pub use read::{Object, ObjectInfo, Reader, Stats};

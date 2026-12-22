@@ -25,12 +25,12 @@ fn compact_all(engine: &mut Engine<SimFs>) {
     assert!(done, "compaction does not end");
 }
 
-/// Segment 1 has chunk 1 (40,000 bytes, deleted), chunk 2 and `a`. Segment 2 has chunk 3.
+/// Segment 1 has chunk 1 (40,000 bytes, deleted), `a` and chunk 2. Segment 2 has chunk 3.
 fn mostly_dead(fs: &SimFs) -> Engine<SimFs> {
     let mut engine = open(fs);
     put_new(&mut engine, &chunk(1), &vec![1; 40_000]);
-    put_new(&mut engine, &chunk(2), &[2; 6000]);
     put(&mut engine, &key("a"), b"one");
+    put_new(&mut engine, &chunk(2), &[2; 6000]);
     put_new(&mut engine, &chunk(3), &vec![3; 40_000]);
     assert_eq!(delete(&mut engine, &chunk(1)), Done::Deleted);
     assert_eq!(fs.names("segments").len(), 2);
@@ -216,8 +216,8 @@ fn a_source_that_dies_during_compaction_is_still_replaced() {
 fn i7_damage_is_copied_as_it_is() {
     let fs = new_store(1);
     let mut engine = mostly_dead(&fs);
-    // Chunk 2 starts after the header and 40,000 bytes in batch 1, at block 11.
-    fs.damage("segments/0000000001.seg", 11 * 4096 + 3000);
+    // The header is one block, chunk 1 takes ten, `a` one.
+    fs.damage("segments/0000000001.seg", 12 * 4096 + 3000);
     let damaged = get(&engine, &chunk(2)).unwrap();
     assert_ne!(damaged, [2; 6000]);
     compact_all(&mut engine);
@@ -265,7 +265,7 @@ fn abandoned_output_is_retired_before_sources_reused() {
     for _ in 0..3 {
         engine.compact().unwrap();
     }
-    // The first output is complete, but the disk reports an error. Its file cannot be removed.
+    // Everything is copied and synced, but the footer fails. The file cannot be removed.
     fs.fail_nth(OpKind::Sync, 1, EIO);
     fs.fail_nth(OpKind::Unlink, 1, EIO);
     compact_all(&mut engine);

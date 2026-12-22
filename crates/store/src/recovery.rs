@@ -31,7 +31,7 @@ pub fn create_store(vfs: &impl Vfs, uuid: [u8; 16], created: u64) -> io::Result<
 }
 
 /// Checks the identity file and locks it.
-fn open_identity<V: Vfs>(vfs: &V) -> Result<(V::File, Uuid), OpenError> {
+pub(crate) fn open_identity<V: Vfs>(vfs: &V) -> Result<(V::File, Uuid), OpenError> {
     let error = || OpenError::io(IDENTITY);
     let file = match vfs.open_read(Path::new(IDENTITY)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(OpenError::NotAStore),
@@ -52,7 +52,11 @@ fn open_identity<V: Vfs>(vfs: &V) -> Result<(V::File, Uuid), OpenError> {
 }
 
 /// Numbers of the files with this extension, in order. Other files are left alone.
-fn numbered_files(vfs: &impl Vfs, dir: &str, extension: &str) -> Result<Vec<u64>, OpenError> {
+pub(crate) fn numbered_files(
+    vfs: &impl Vfs,
+    dir: &str,
+    extension: &str,
+) -> Result<Vec<u64>, OpenError> {
     let mut numbers = Vec::new();
     for name in vfs.read_dir(Path::new(dir)).map_err(OpenError::io(dir))? {
         if let Some(number) = segment::number(&name, extension) {
@@ -63,6 +67,31 @@ fn numbered_files(vfs: &impl Vfs, dir: &str, extension: &str) -> Result<Vec<u64>
     }
     numbers.sort_unstable();
     Ok(numbers)
+}
+
+/// Reads all generations of the delete log. Returns their numbers too.
+pub(crate) fn read_logs(vfs: &impl Vfs) -> Result<(LogState, Vec<u64>), OpenError> {
+    let mut log = LogState::default();
+    let generations = numbered_files(vfs, deletelog::DIR, "log")?;
+    for &generation in &generations {
+        let path = deletelog::path(generation);
+        let error = || OpenError::io(path.display().to_string());
+        let file = vfs.open_read(&path).map_err(error())?;
+        log.read(&file, generation).map_err(error())?;
+    }
+    Ok((log, generations))
+}
+
+impl LogState {
+    /// The first id that was never used, and the segments that should be among `files` but are
+    /// not.
+    pub(crate) fn missing(&self, files: &[u64]) -> (u64, Vec<u64>) {
+        let highest = files.last().copied().unwrap_or(0);
+        let next_id = self.floor.max(highest.saturating_add(1)).max(1);
+        let present: BTreeSet<u64> = files.iter().copied().collect();
+        let gone = |id: &u64| !present.contains(id) && !self.retired.contains(id);
+        (next_id, (1..next_id).filter(gone).collect())
+    }
 }
 
 /// An intact record that may not be on disk.
@@ -87,15 +116,7 @@ impl<V: Vfs> Engine<V> {
     pub fn open(vfs: V, options: Options) -> Result<Self, OpenError> {
         let (identity, uuid) = open_identity(&vfs)?;
 
-        let mut log = LogState::default();
-        let generations = numbered_files(&vfs, deletelog::DIR, "log")?;
-        for &generation in &generations {
-            let path = deletelog::path(generation);
-            let error = || OpenError::io(path.display().to_string());
-            let file = vfs.open_read(&path).map_err(error())?;
-            log.read(&file, generation).map_err(error())?;
-        }
-
+        let (mut log, generations) = read_logs(&vfs)?;
         // Every block has a sequence number from 1, so 0 means that there was none.
         if log.sequence == 0 {
             if !options.accept_missing {
@@ -105,11 +126,7 @@ impl<V: Vfs> Engine<V> {
         }
 
         let mut files = numbered_files(&vfs, segment::DIR, "seg")?;
-        let highest = files.last().copied().unwrap_or(0);
-        let next_id = log.floor.max(highest.saturating_add(1)).max(1);
-        let present: BTreeSet<u64> = files.iter().copied().collect();
-        let gone = |id: &u64| !present.contains(id) && !log.retired.contains(id);
-        let missing: Vec<u64> = (1..next_id).filter(gone).collect();
+        let (next_id, missing) = log.missing(&files);
         if !missing.is_empty() {
             if !options.accept_missing {
                 return Err(OpenError::MissingSegments(missing));
@@ -348,7 +365,7 @@ impl<V: Vfs> Engine<V> {
     }
 }
 
-fn loc(segment: u64, record: &Record) -> Result<Loc, OpenError> {
+pub(crate) fn loc(segment: u64, record: &Record) -> Result<Loc, OpenError> {
     let too_large = |_| OpenError::DamagedSegment(segment);
     Ok(Loc {
         segment: u32::try_from(segment).map_err(too_large)?,
