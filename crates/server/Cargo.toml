@@ -20,5 +20,14 @@ crc32c.workspace = true
 store.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util.workspace = true
+rustix = { workspace = true, features = ["process"] }
+sha2.workspace = true
 tempfile.workspace = true
 testkit.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio-rustls.workspace = true

@@ -11,6 +11,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+s3api = { path = "crates/s3api" }
 store = { path = "crates/store" }
 testkit = { path = "crates/testkit" }
 anyhow = "1"
@@ -22,16 +23,24 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 hmac = "0.13"
 http = "1.4"
 http-body = "1"
+hyper = { version = "1.13", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["server-graceful", "tokio"] }
 http-body-util = "0.1"
 jiff = "0.2"
+mimalloc = { version = "0.1", default-features = false }
 parking_lot = "0.13"
 proptest = "1.12"
 s3s = "0.17"
 sha2 = "0.11"
 thiserror = "2"
 tokio = "1.55"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+toml = "1.2"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 
 # The crash tests run thousands of small stores.
