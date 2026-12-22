@@ -29,7 +29,8 @@ pub struct Options {
     pub log_bytes: u64,
     /// Threads that read segments at startup.
     pub load_threads: usize,
-    /// Start although segments are missing, and give up their content.
+    /// Start although segments or the delete log are missing. The missing segments are given up
+    /// for good: if their disk comes back later, the files are removed.
     pub accept_missing: bool,
 }
 
@@ -111,6 +112,8 @@ impl std::fmt::Debug for Op {
 pub(crate) struct Segment {
     /// Never written again.
     pub(crate) closed: bool,
+    /// See [`segment::Loaded::incomplete`].
+    pub(crate) incomplete: bool,
     pub(crate) size: u64,
     pub(crate) live_records: u64,
     pub(crate) live_bytes: u64,
@@ -627,7 +630,7 @@ impl<V: Vfs> Engine<V> {
         if self.shared.is_read_only() {
             return;
         }
-        let is_dead = |info: &Segment| info.closed && info.live_records == 0;
+        let is_dead = |info: &Segment| info.closed && !info.incomplete && info.live_records == 0;
         let dead = self.segments.iter().filter(|(_, info)| is_dead(info));
         let dead: Vec<u64> = dead.map(|(id, _)| *id).collect();
         if !dead.is_empty() && self.retire(&dead).is_err() {

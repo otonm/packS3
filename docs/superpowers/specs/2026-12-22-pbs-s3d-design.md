@@ -119,7 +119,18 @@ then: when no reader holds a source, unlink it and sync the directory
 
 I6 now reads: a source is unlinked only after its replacement is sealed and synced and its retirement is synced.
 
-### 5.7 Dead records in memory *(proposed)*
+### 5.7 Damaged, unreadable or missing files
+
+Added after the first review of the engine.
+
+- **Unreadable sectors:** the scan treats a block it cannot read as damaged and continues. Only the objects on it are affected: a record with a readable header stays known and returns 500, one without is not found. With more than 256 unreadable blocks in one segment, or an unreadable segment header, refuse to start.
+- **A segment with damaged or unreadable parts is never removed for looking empty,** and gets no footer. The disk may work again later.
+- **The delete log always exists:** `init` writes the first generation before `STORE`. If no valid block can be read, refuse to start (I8), because nothing else tells which segments should be there. `--accept-missing-segments` overrides this too; deleted objects may then come back.
+- **An empty segment** is an interrupted creation only if its id is not below the logged floor. Otherwise refuse to start.
+- **A valid trailer** proves that every batch was synced, even if the footer is damaged.
+- **`--accept-missing-segments` is final:** if the missing disk returns later, its segments are removed. Say so in the README and the log.
+
+### 5.8 Dead records in memory *(proposed)*
 
 Keep the offsets of dead records per segment, 4 bytes each. This gives the dead-byte counts for compaction and lets the delete log be rewritten without reading old generations.
 

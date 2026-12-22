@@ -72,6 +72,9 @@ pub(crate) struct Loaded {
     /// Intact records of the final batch of an unsealed segment. The process may have died before
     /// syncing them, in which case they are readable without being on disk.
     pub(crate) uncertain: Vec<Record>,
+    /// Part of the segment is damaged or cannot be read. The missing records may come back, for
+    /// example with a repaired disk, so the file must not be removed just because it looks empty.
+    pub(crate) incomplete: bool,
     /// Last batch number, if the segment has no usable footer.
     pub(crate) unsealed: Option<u32>,
 }
@@ -82,6 +85,7 @@ pub(crate) fn load(
     uuid: &Uuid,
     id: u64,
     retired: &BTreeSet<u64>,
+    floor: u64,
 ) -> Result<Option<Loaded>, OpenError> {
     let name = path(id);
     let error = || OpenError::io(name.display().to_string());
@@ -90,9 +94,11 @@ pub(crate) fn load(
     let seed = Seed::new(uuid, id);
     let header = read_block(&file, 0, size).map_err(error())?;
     let Some(header) = header.as_ref().and_then(SegmentHeader::decode) else {
-        // Without records this is a segment whose creation was interrupted.
+        // Without records this is a segment whose creation was interrupted, unless the log says
+        // that its creation was completed.
         let report = scan_segment(&file, seed).map_err(error())?;
-        return if report.records.is_empty() {
+        let unused = report.records.is_empty() && report.unreadable_blocks == 0 && id >= floor;
+        return if unused {
             Ok(None)
         } else {
             Err(OpenError::DamagedSegment(id))
@@ -107,35 +113,42 @@ pub(crate) fn load(
         Kind::Compacted { sources } if sources.iter().all(|s| retired.contains(s)) => true,
         Kind::Compacted { .. } => return Ok(None),
     };
-    if let Some(records) = read_footer(&file, seed, size).map_err(error())? {
+    let trailer = read_trailer(&file, seed, size);
+    let footer = trailer
+        .as_ref()
+        .and_then(|trailer| read_footer(&file, seed, size, trailer));
+    if let Some(records) = footer {
         return Ok(Some(Loaded {
             size,
             records,
             ..Loaded::default()
         }));
     }
+    // A trailer is only written once every batch was synced.
+    let all_durable = compacted || trailer.is_some();
     let report = scan_segment(&file, seed).map_err(error())?;
     let last_batch = report.last_batch();
-    if report.damaged_areas > 0 || compacted {
-        let areas = report.damaged_areas;
-        tracing::error!(
-            segment = id,
-            areas,
-            "synced data in this segment is damaged"
-        );
+    let incomplete = report.damaged_areas > 0 || report.unreadable_blocks > 0;
+    if incomplete || all_durable {
+        let (areas, unreadable) = (report.damaged_areas, report.unreadable_blocks);
+        tracing::error!(segment = id, areas, unreadable, "this segment is damaged");
     } else if report.torn_tail {
         tracing::info!(
             segment = id,
             "the last write to this segment was interrupted"
         );
     }
+    if report.records.is_empty() && !incomplete && !all_durable {
+        return Ok(None);
+    }
     let mut loaded = Loaded {
         size,
+        incomplete,
         unsealed: Some(last_batch),
         ..Loaded::default()
     };
     for found in report.records {
-        if compacted || found.batch < last_batch {
+        if all_durable || found.batch < last_batch {
             loaded.records.push(found.record);
         } else if found.payload_ok {
             loaded.uncertain.push(found.record);
@@ -156,19 +169,25 @@ fn read_block(file: &impl VfsFile, offset: u64, size: u64) -> io::Result<Option<
     Ok(Some(block))
 }
 
-fn read_footer(file: &impl VfsFile, seed: Seed, size: u64) -> io::Result<Option<Vec<Record>>> {
-    let Some(trailer_offset) = size.checked_sub(BLOCK_U64) else {
-        return Ok(None);
-    };
-    let block = read_block(file, trailer_offset, size)?;
-    let Some(trailer) = block.and_then(|block| Trailer::decode(&block, seed)) else {
-        return Ok(None);
-    };
-    if trailer.footer_offset.saturating_add(trailer.footer_len) > trailer_offset {
-        return Ok(None);
+/// The trailer, if the segment was sealed and the trailer is intact.
+fn read_trailer(file: &impl VfsFile, seed: Seed, size: u64) -> Option<Trailer> {
+    let block = read_block(file, size.checked_sub(BLOCK_U64)?, size).ok()??;
+    Trailer::decode(&block, seed)
+}
+
+/// The records of a sealed segment, if the footer is intact.
+fn read_footer(
+    file: &impl VfsFile,
+    seed: Seed,
+    size: u64,
+    trailer: &Trailer,
+) -> Option<Vec<Record>> {
+    if trailer.footer_offset.checked_add(trailer.footer_len)? > size {
+        return None;
     }
-    let mut footer = vec![0; usize::try_from(trailer.footer_len).map_err(io::Error::other)?];
-    file.read_exact_at(&mut footer, trailer.footer_offset)?;
-    let records = decode_footer(&footer, seed);
-    Ok(records.filter(|r| u32::try_from(r.len()) == Ok(trailer.entries)))
+    let mut footer = vec![0; usize::try_from(trailer.footer_len).ok()?];
+    file.read_exact_at(&mut footer, trailer.footer_offset)
+        .ok()?;
+    let records = decode_footer(&footer, seed)?;
+    (u32::try_from(records.len()) == Ok(trailer.entries)).then_some(records)
 }

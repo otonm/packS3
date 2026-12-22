@@ -1,7 +1,7 @@
 //! Creating and opening a store. See section 7.4 of the plan and 5.5 of the design.
 
 use crate::commit::{Engine, Options, Plan, Segment, Write, dead_at, record_bytes};
-use crate::deletelog::{self, LogState};
+use crate::deletelog::{self, LogFile, LogState, encode_blocks};
 use crate::error::OpenError;
 use crate::format::{BLOCK, Record, Seed, StoreId, Uuid};
 use crate::index::Loc;
@@ -21,6 +21,8 @@ const IDENTITY: &str = "STORE";
 /// # Errors
 /// Any I/O error, or if there is a store already.
 pub fn create_store(vfs: &impl Vfs, uuid: [u8; 16], created: u64) -> io::Result<()> {
+    // The log comes first, so that a store without one is always a damaged store.
+    LogFile::create(vfs, 1, &encode_blocks(&[], 1, &mut 0))?;
     let file = vfs.create_new(Path::new(IDENTITY))?;
     let id = StoreId { uuid, created };
     file.write_all_vectored_at(&[&id.encode()], 0)?;
@@ -94,6 +96,14 @@ impl<V: Vfs> Engine<V> {
             log.read(&file, generation).map_err(error())?;
         }
 
+        // Every block has a sequence number from 1, so 0 means that there was none.
+        if log.sequence == 0 {
+            if !options.accept_missing {
+                return Err(OpenError::MissingLog);
+            }
+            tracing::error!("starting without a delete log: deleted objects may come back");
+        }
+
         let mut files = numbered_files(&vfs, segment::DIR, "seg")?;
         let highest = files.last().copied().unwrap_or(0);
         let next_id = log.floor.max(highest.saturating_add(1)).max(1);
@@ -151,8 +161,8 @@ impl<V: Vfs> Engine<V> {
         let mut unsealed = Vec::new();
         for ids in ids.chunks(self.options.load_threads.max(1)) {
             let shared = &*self.shared;
-            let retired = &log.retired;
-            let load = |id: u64| segment::load(&shared.vfs, &shared.uuid, id, retired);
+            let (retired, floor) = (&log.retired, log.floor);
+            let load = |id| segment::load(&shared.vfs, &shared.uuid, id, retired, floor);
             let loaded: Vec<_> = if let [id] = ids {
                 vec![load(*id)]
             } else {
@@ -190,6 +200,7 @@ impl<V: Vfs> Engine<V> {
     ) -> Result<(), OpenError> {
         let info = Segment {
             closed: true,
+            incomplete: loaded.incomplete,
             size: loaded.size,
             dead: dead.iter().copied().collect(),
             ..Segment::default()
@@ -255,9 +266,15 @@ impl<V: Vfs> Engine<V> {
         }
         for (key, found) in &newest {
             let loc = loc(found.segment, &found.record)?;
-            let path = segment::path(found.segment).display().to_string();
-            let read = self.shared.read_record(key, loc);
-            let (body, _) = read.map_err(OpenError::io(path))?;
+            let body = match self.shared.read_record(key, loc) {
+                Ok((body, _)) => body,
+                Err(error) => {
+                    tracing::error!(segment = found.segment, %error, "cannot read the last batch");
+                    self.shared
+                        .make_read_only("the last batch could not be read");
+                    return self.index_as_found(newest.values());
+                }
+            };
             if let Some(old) = self.shared.index.get(key) {
                 plan.dead.push(dead_at(key, old.loc));
             }
@@ -298,7 +315,8 @@ impl<V: Vfs> Engine<V> {
         let Some(info) = self.segments.get_mut(&unsealed.segment) else {
             return;
         };
-        if info.live_records == 0 {
+        // Without a footer, an incomplete segment is searched again on every start.
+        if info.live_records == 0 || info.incomplete {
             return;
         }
         let shared = &self.shared;

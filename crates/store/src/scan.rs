@@ -2,6 +2,7 @@
 
 use crate::format::{BLOCK, MAX_STORED_KEY, RECORD_HEADER, RECORD_MAGIC, Record, Seed, align};
 use crate::vfs::VfsFile;
+use std::collections::BTreeSet;
 use std::io;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub(crate) struct ScanReport {
     pub(crate) records: Vec<Found>,
     /// Number of areas that had been synced but no longer hold valid records.
     pub(crate) damaged_areas: u32,
+    /// Number of 4 KiB blocks the disk could not read. They count as holding zeros.
+    pub(crate) unreadable_blocks: usize,
     /// Whether the end of the segment was cut off by a crash.
     pub(crate) torn_tail: bool,
 }
@@ -30,6 +33,8 @@ impl ScanReport {
 
 const BLOCK_U64: u64 = 4096;
 const WINDOW: usize = 1 << 20;
+/// With more unreadable blocks than this, the disk has a bigger problem than a bad sector.
+const MAX_UNREADABLE: usize = 256;
 
 /// An area without valid records, followed by a valid one.
 struct Gap {
@@ -56,6 +61,7 @@ struct Window<'a, F> {
     file_len: u64,
     start: u64,
     buf: Vec<u8>,
+    unreadable: BTreeSet<u64>,
 }
 
 impl<'a, F: VfsFile> Window<'a, F> {
@@ -65,6 +71,7 @@ impl<'a, F: VfsFile> Window<'a, F> {
             file_len: file.len()?,
             start: 0,
             buf: Vec::new(),
+            unreadable: BTreeSet::new(),
         })
     }
 
@@ -82,13 +89,34 @@ impl<'a, F: VfsFile> Window<'a, F> {
         } else {
             self.buf.resize(len.max(WINDOW).min(available), 0);
             self.start = pos;
-            if let Err(e) = self.file.read_exact_at(&mut self.buf, pos) {
-                self.buf.clear();
-                return Err(e);
+            if self.file.read_exact_at(&mut self.buf, pos).is_err() {
+                self.fill_by_block(pos)?;
             }
             0..len
         };
         Ok(self.buf.get(range).unwrap_or_default())
+    }
+
+    /// Fills the buffer again block by block, with zeros for blocks that cannot be read.
+    fn fill_by_block(&mut self, pos: u64) -> io::Result<()> {
+        let mut rest = self.buf.as_mut_slice();
+        let mut pos = pos;
+        while !rest.is_empty() {
+            let boundary = align(pos.saturating_add(1), BLOCK_U64);
+            let len = usize::try_from(boundary.saturating_sub(pos)).unwrap_or(BLOCK);
+            let (part, later) = rest.split_at_mut(len.min(rest.len()));
+            if let Err(error) = self.file.read_exact_at(part, pos) {
+                part.fill(0);
+                self.unreadable.insert(boundary);
+                if self.unreadable.len() > MAX_UNREADABLE {
+                    self.buf.clear();
+                    return Err(error);
+                }
+            }
+            pos = boundary;
+            rest = later;
+        }
+        Ok(())
     }
 
     fn is_zero(&mut self, from: u64, to: u64) -> io::Result<bool> {
@@ -156,6 +184,7 @@ pub(crate) fn scan_segment(file: &impl VfsFile, seed: Seed) -> io::Result<ScanRe
     let last = report.last_batch();
     let damaged = gaps.iter().filter(|gap| gap.was_synced(last)).count();
     report.damaged_areas = damaged.try_into().unwrap_or(u32::MAX);
+    report.unreadable_blocks = window.unreadable.len();
     report.torn_tail = gap.is_some() || damaged < gaps.len();
     Ok(report)
 }
@@ -216,6 +245,7 @@ mod tests {
             ScanReport {
                 records: all,
                 damaged_areas: 0,
+                unreadable_blocks: 0,
                 torn_tail: false
             }
         );
@@ -239,6 +269,7 @@ mod tests {
             ScanReport {
                 records: all,
                 damaged_areas: 1,
+                unreadable_blocks: 0,
                 torn_tail: false
             }
         );
@@ -254,6 +285,7 @@ mod tests {
             ScanReport {
                 records: all,
                 damaged_areas: 0,
+                unreadable_blocks: 0,
                 torn_tail: false
             }
         );
@@ -271,6 +303,7 @@ mod tests {
             ScanReport {
                 records: expected,
                 damaged_areas: 0,
+                unreadable_blocks: 0,
                 torn_tail: true
             }
         );
@@ -281,6 +314,7 @@ mod tests {
             ScanReport {
                 records: all[..2].to_vec(),
                 damaged_areas: 0,
+                unreadable_blocks: 0,
                 torn_tail: true
             }
         );
@@ -296,6 +330,7 @@ mod tests {
             ScanReport {
                 records: expected,
                 damaged_areas: 1,
+                unreadable_blocks: 0,
                 torn_tail: false
             }
         );
@@ -314,6 +349,7 @@ mod tests {
             ScanReport {
                 records: all,
                 damaged_areas: 1,
+                unreadable_blocks: 0,
                 torn_tail: false
             }
         );

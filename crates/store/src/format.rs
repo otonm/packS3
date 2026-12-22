@@ -2,7 +2,7 @@
 //!
 //! Decoders return `None` for anything that is not exactly right. They never panic.
 
-use crate::key::{MAX_KEY_LEN, ObjectKey};
+use crate::key::{MAX_BUCKET_LEN, MAX_KEY_LEN, ObjectKey};
 
 /// Unit of alignment and of torn writes.
 pub(crate) const BLOCK: usize = 4096;
@@ -11,8 +11,8 @@ pub(crate) const RECORD_HEADER: usize = 32;
 pub(crate) const MAX_PAYLOAD: u32 = 256 << 20;
 /// Most sources one compaction can replace: their retirements must fit in one delete-log block.
 pub(crate) const MAX_SOURCES: usize = 254;
-/// Longest stored key: the longest bucket name S3 allows, NUL, and the key.
-pub(crate) const MAX_STORED_KEY: usize = 63 + 1 + MAX_KEY_LEN;
+/// Longest stored key: bucket, NUL, key.
+pub(crate) const MAX_STORED_KEY: usize = MAX_BUCKET_LEN + 1 + MAX_KEY_LEN;
 
 pub(crate) type Block = [u8; BLOCK];
 pub(crate) type Uuid = [u8; 16];

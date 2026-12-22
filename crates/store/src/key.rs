@@ -5,6 +5,9 @@ use std::fmt::{self, Write};
 /// Longest key S3 allows, in bytes.
 pub const MAX_KEY_LEN: usize = 1024;
 
+/// Longest bucket name S3 allows, in bytes.
+pub(crate) const MAX_BUCKET_LEN: usize = 63;
+
 /// SHA-256 digest that names a chunk.
 pub(crate) type Digest = [u8; 32];
 
@@ -33,8 +36,8 @@ impl ObjectKey {
     /// # Errors
     /// If a part is empty, too long or contains NUL.
     pub fn new(bucket: &str, key: &str) -> Result<Self, InvalidKey> {
-        let ok = |part: &str| !part.is_empty() && part.len() <= MAX_KEY_LEN && !part.contains('\0');
-        if !ok(bucket) || !ok(key) {
+        let ok = |part: &str, max| !part.is_empty() && part.len() <= max && !part.contains('\0');
+        if !ok(bucket, MAX_BUCKET_LEN) || !ok(key, MAX_KEY_LEN) {
             return Err(InvalidKey);
         }
         Ok(Self {

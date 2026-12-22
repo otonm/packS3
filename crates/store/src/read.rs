@@ -75,12 +75,13 @@ impl<V: Vfs> Shared<V> {
     }
 
     pub(crate) fn segment_file(&self, id: u64) -> io::Result<Arc<V::File>> {
-        let mut handles = self.handles.lock();
-        if let Some(handle) = handles.get_mut(&id) {
+        if let Some(handle) = self.handles.lock().get_mut(&id) {
             handle.used = Instant::now();
             return Ok(Arc::clone(&handle.file));
         }
+        // Opening can take seconds while a disk spins up. Other reads must not wait for that.
         let file = Arc::new(self.vfs.open_read(&segment::path(id))?);
+        let mut handles = self.handles.lock();
         if handles.len() >= MAX_HANDLES {
             let oldest = handles.iter().min_by_key(|(_, handle)| handle.used);
             if let Some(id) = oldest.map(|(id, _)| *id) {
