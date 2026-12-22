@@ -269,7 +269,7 @@ async fn delete_objects() {
     let reply = s.delete_many(xml(1..101)).await.expect(200);
     assert!(reply.text().contains("<DeleteResult"));
     assert_eq!(values(reply.text(), "Key").len(), 100);
-    assert!(values(reply.text(), "Error").is_empty());
+    assert!(!reply.text().contains("<Error>"));
     s.get(&chunk(0)).await.expect(200);
     s.get(&chunk(99)).await.expect(404);
     s.delete_many(xml(0..1000)).await.expect(200);
