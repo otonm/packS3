@@ -1,5 +1,12 @@
 //! The simulator itself: what survives a crash, and how faults behave.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "test code"
+)]
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -97,8 +104,7 @@ fn blocks_can_be_torn_at_sector_boundaries() {
                 "torn inside a sector"
             );
         }
-        let written = c.iter().filter(|b| **b == 1).count();
-        torn += usize::from(written > 0 && written < BLOCK);
+        torn += usize::from(c.contains(&1) && !has_block(&c, 0));
     }
     assert!(torn > 0);
 }
@@ -158,9 +164,9 @@ fn failed_sync_then_ok_sync_does_not_make_data_durable() {
             .collect();
         assert_eq!(outcomes.len(), 1, "the failed sync already decided");
         if outcomes.contains(&true) {
-            kept += 1
+            kept += 1;
         } else {
-            lost += 1
+            lost += 1;
         }
     }
     assert!(lost > 0 && kept > 0);

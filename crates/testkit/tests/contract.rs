@@ -1,5 +1,12 @@
 //! `RealFs` and `SimFs` must behave the same.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "test code"
+)]
 
 use std::io::ErrorKind;
 use std::path::Path;
