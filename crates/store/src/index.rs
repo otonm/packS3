@@ -1,8 +1,11 @@
 //! The in-memory map from keys to positions. Listing never touches the disk.
 
-use crate::key::{Digest, ObjectKey, chunk_key, hex, split_chunk};
+use crate::key::{Digest, ObjectKey, chunk_key, hex, nibble};
 use parking_lot::RwLock;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::iter::Peekable;
+use std::ops::Bound;
 
 /// Where a record is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,28 +61,164 @@ struct Bucket {
     keyed: BTreeMap<Box<str>, (Loc, u32)>,
 }
 
+fn chunk_etag(digest: &Digest) -> String {
+    hex(digest.get(..16).unwrap_or_default())
+}
+
+fn keyed_etag(loc: Loc, payload_crc: u32) -> String {
+    format!("{payload_crc:08x}-{:x}", loc.len)
+}
+
+fn entry(key: String, loc: Loc, etag: String) -> ListEntry {
+    ListEntry {
+        key,
+        size: loc.len,
+        mtime: loc.mtime,
+        etag,
+    }
+}
+
+type Source<'a> = Peekable<Box<dyn Iterator<Item = ListEntry> + 'a>>;
+
+fn source<'a>(entries: impl Iterator<Item = ListEntry> + 'a) -> Source<'a> {
+    let entries: Box<dyn Iterator<Item = ListEntry> + 'a> = Box::new(entries);
+    entries.peekable()
+}
+
+/// Where listing starts among the chunks of one datastore, if any of their keys can be in range.
+fn first_digest(space: &str, start: Bound<&str>) -> Option<Bound<Digest>> {
+    let (Bound::Included(text) | Bound::Excluded(text)) = start else {
+        return Some(Bound::Unbounded);
+    };
+    let base = format!("{space}/.chunks/");
+    let Some(rest) = text.strip_prefix(&base) else {
+        return (text < base.as_str()).then_some(Bound::Unbounded);
+    };
+    // Follow `rest` along the form `hhhh/hhhh…` for as long as it can be part of a chunk key.
+    let mut digits: Vec<u8> = Vec::with_capacity(64);
+    let digest = |digits: &[u8], fill: u8| {
+        let mut digest = Digest::default();
+        for (i, byte) in digest.iter_mut().enumerate() {
+            let digit = |n: usize| digits.get(n).copied().unwrap_or(fill);
+            let high = i.saturating_mul(2);
+            *byte = digit(high) << 4 | digit(high.saturating_add(1));
+        }
+        digest
+    };
+    for (i, found) in rest.bytes().enumerate() {
+        let expected = match i {
+            4 => Some(b'/'),
+            5..=8 => rest.as_bytes().get(i.saturating_sub(5)).copied(),
+            69.. => return Some(Bound::Excluded(digest(&digits, 0))),
+            _ => None,
+        };
+        if let Some(expected) = expected {
+            match found.cmp(&expected) {
+                Ordering::Less => return Some(Bound::Included(digest(&digits, 0))),
+                Ordering::Greater => return Some(Bound::Excluded(digest(&digits, 0xf))),
+                Ordering::Equal => {}
+            }
+        } else if let Some(digit) = nibble(found) {
+            digits.push(digit);
+        } else if found > b'f' {
+            return Some(Bound::Excluded(digest(&digits, 0xf)));
+        } else {
+            // Between the digits and the letters, or before both.
+            if found > b'9' {
+                digits.push(0xa);
+            }
+            return Some(Bound::Included(digest(&digits, 0)));
+        }
+    }
+    let whole = digest(&digits, 0);
+    let is_whole_key = rest.len() == 69;
+    Some(match start {
+        Bound::Excluded(_) if is_whole_key => Bound::Excluded(whole),
+        _ => Bound::Included(whole),
+    })
+}
+
 impl Index {
     pub(crate) fn get(&self, key: &ObjectKey) -> Option<Indexed> {
-        unimplemented!()
+        let buckets = self.buckets.read();
+        let bucket = buckets.get(key.bucket())?;
+        if let Some((prefix, digest)) = key.chunk_ref() {
+            let loc = *bucket.spaces.get(prefix)?.get(&digest)?;
+            let etag = chunk_etag(&digest);
+            return Some(Indexed { loc, etag });
+        }
+        let (loc, crc) = *bucket.keyed.get(key.key())?;
+        let etag = keyed_etag(loc, crc);
+        Some(Indexed { loc, etag })
     }
 
     /// Returns the position this one replaces.
     pub(crate) fn insert(&self, key: &ObjectKey, loc: Loc, payload_crc: u32) -> Option<Loc> {
-        unimplemented!()
+        let mut buckets = self.buckets.write();
+        let bucket = buckets.entry(key.bucket().into()).or_default();
+        if let Some((prefix, digest)) = key.chunk_ref() {
+            let space = bucket.spaces.entry(prefix.into()).or_default();
+            return space.insert(digest, loc);
+        }
+        let old = bucket.keyed.insert(key.key().into(), (loc, payload_crc));
+        old.map(|(loc, _)| loc)
     }
 
     pub(crate) fn remove(&self, key: &ObjectKey) -> Option<Loc> {
-        unimplemented!()
+        let mut buckets = self.buckets.write();
+        let bucket = buckets.get_mut(key.bucket())?;
+        if let Some((prefix, digest)) = key.chunk_ref() {
+            return bucket.spaces.get_mut(prefix)?.remove(&digest);
+        }
+        bucket.keyed.remove(key.key()).map(|(loc, _)| loc)
     }
 
     /// Up to `max` objects whose keys start with `prefix` and come after `after`.
     pub(crate) fn list(&self, bucket: &str, prefix: &str, after: &str, max: usize) -> ListPage {
-        unimplemented!()
+        let buckets = self.buckets.read();
+        let Some(bucket) = buckets.get(bucket) else {
+            return ListPage::default();
+        };
+        let start = if after >= prefix && !after.is_empty() {
+            Bound::Excluded(after)
+        } else {
+            Bound::Included(prefix)
+        };
+        let keyed = bucket.keyed.range::<str, _>((start, Bound::Unbounded));
+        let keyed =
+            keyed.map(|(key, (loc, crc))| entry(key.to_string(), *loc, keyed_etag(*loc, *crc)));
+        let mut sources = vec![source(keyed)];
+        for (space, chunks) in &bucket.spaces {
+            if let Some(first) = first_digest(space, start) {
+                let chunks = chunks.range((first, Bound::Unbounded));
+                let chunks = chunks.map(move |(digest, loc)| {
+                    entry(chunk_key(space, digest), *loc, chunk_etag(digest))
+                });
+                sources.push(source(chunks));
+            }
+        }
+        // Every source is sorted, and there are few of them: always take the smallest next key.
+        let mut merged = std::iter::from_fn(|| {
+            let next_key = |source: &mut Source<'_>| source.peek().map(|e| e.key.clone());
+            let (_, source) = sources
+                .iter_mut()
+                .filter_map(|source| Some((next_key(source)?, source)))
+                .min_by(|a, b| a.0.cmp(&b.0))?;
+            source.next().filter(|entry| entry.key.starts_with(prefix))
+        });
+        let entries: Vec<_> = merged.by_ref().take(max).collect();
+        let truncated = max > 0 && merged.next().is_some();
+        ListPage { entries, truncated }
     }
 
     /// Number of live objects.
     pub(crate) fn len(&self) -> usize {
-        unimplemented!()
+        let buckets = self.buckets.read();
+        let count = |b: &Bucket| b.spaces.values().map(BTreeMap::len).sum::<usize>();
+        buckets
+            .values()
+            .map(|b| count(b).saturating_add(b.keyed.len()))
+            .sum()
     }
 }
 

@@ -1,12 +1,12 @@
 //! Object keys, and recognising PBS chunks among them.
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 /// Longest key S3 allows, in bytes.
 pub const MAX_KEY_LEN: usize = 1024;
 
 /// SHA-256 digest that names a chunk.
-pub type Digest = [u8; 32];
+pub(crate) type Digest = [u8; 32];
 
 /// A bucket and a key inside it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -33,7 +33,14 @@ impl ObjectKey {
     /// # Errors
     /// If a part is empty, too long or contains NUL.
     pub fn new(bucket: &str, key: &str) -> Result<Self, InvalidKey> {
-        unimplemented!()
+        let ok = |part: &str| !part.is_empty() && part.len() <= MAX_KEY_LEN && !part.contains('\0');
+        if !ok(bucket) || !ok(key) {
+            return Err(InvalidKey);
+        }
+        Ok(Self {
+            bucket: bucket.into(),
+            key: key.into(),
+        })
     }
 
     /// The bucket name.
@@ -56,26 +63,53 @@ impl ObjectKey {
 
     /// The form stored in records: bucket, NUL, key.
     pub(crate) fn to_stored(&self) -> Vec<u8> {
-        unimplemented!()
+        [self.bucket.as_bytes(), b"\0", self.key.as_bytes()].concat()
     }
 
     pub(crate) fn from_stored(stored: &[u8]) -> Option<Self> {
-        unimplemented!()
+        let (bucket, key) = std::str::from_utf8(stored).ok()?.split_once('\0')?;
+        Self::new(bucket, key).ok()
     }
 }
 
 /// Splits `<prefix>/.chunks/<4 hex>/<64 hex>`. Anything else is not a chunk.
 pub(crate) fn split_chunk(key: &str) -> Option<(&str, Digest)> {
-    unimplemented!()
+    let (head, name) = key.rsplit_once('/')?;
+    let (head, group) = head.rsplit_once('/')?;
+    let prefix = head.strip_suffix("/.chunks")?;
+    if prefix.is_empty() || name.len() != 64 || group.len() != 4 || !name.starts_with(group) {
+        return None;
+    }
+    let mut digest = Digest::default();
+    let (pairs, _) = name.as_bytes().as_chunks::<2>();
+    for (byte, [high, low]) in digest.iter_mut().zip(pairs) {
+        *byte = nibble(*high)? << 4 | nibble(*low)?;
+    }
+    Some((prefix, digest))
 }
 
 /// The key of a chunk; the opposite of [`split_chunk`].
 pub(crate) fn chunk_key(prefix: &str, digest: &Digest) -> String {
-    unimplemented!()
+    let name = hex(digest);
+    let group = name.get(..4).unwrap_or_default();
+    format!("{prefix}/.chunks/{group}/{name}")
+}
+
+/// Value of a lowercase hex digit.
+pub(crate) fn nibble(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => digit.checked_sub(b'0'),
+        b'a'..=b'f' => digit.checked_sub(b'a' - 10),
+        _ => None,
+    }
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    unimplemented!()
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        // Writing to a string cannot fail.
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
 }
 
 #[cfg(test)]

@@ -1,7 +1,6 @@
 //! Finds the records of a segment without its footer.
 
-use crate::format::Record;
-use crate::format::Seed;
+use crate::format::{BLOCK, MAX_STORED_KEY, RECORD_HEADER, RECORD_MAGIC, Record, Seed, align};
 use crate::vfs::VfsFile;
 use std::io;
 
@@ -29,9 +28,136 @@ impl ScanReport {
     }
 }
 
+const BLOCK_U64: u64 = 4096;
+const WINDOW: usize = 1 << 20;
+
+/// An area without valid records, followed by a valid one.
+struct Gap {
+    start: u64,
+    batch_before: u32,
+    batch_after: u32,
+}
+
+impl Gap {
+    /// Whether the lost data had been synced. A batch is only written once the one before it was
+    /// synced, so everything except the last batch was.
+    fn was_synced(&self, last_batch: u32) -> bool {
+        // A new batch starts on a block boundary, so a gap elsewhere belongs to the old one.
+        let tail_of_earlier =
+            self.batch_after > self.batch_before && !self.start.is_multiple_of(BLOCK_U64);
+        let whole_batch_lost = self.batch_after > self.batch_before.saturating_add(1);
+        self.batch_after < last_batch || tail_of_earlier || whole_batch_lost
+    }
+}
+
+/// Reads a file through a buffer that moves forward.
+struct Window<'a, F> {
+    file: &'a F,
+    file_len: u64,
+    start: u64,
+    buf: Vec<u8>,
+}
+
+impl<'a, F: VfsFile> Window<'a, F> {
+    fn new(file: &'a F) -> io::Result<Self> {
+        Ok(Self {
+            file,
+            file_len: file.len()?,
+            start: 0,
+            buf: Vec::new(),
+        })
+    }
+
+    /// Up to `len` bytes at `pos`, fewer only at the end of the file.
+    fn at(&mut self, pos: u64, len: usize) -> io::Result<&[u8]> {
+        let available = usize::try_from(self.file_len.saturating_sub(pos)).unwrap_or(usize::MAX);
+        let len = len.min(available);
+        let buffered = |this: &Self| {
+            let from = usize::try_from(pos.checked_sub(this.start)?).ok()?;
+            let range = from..from.checked_add(len)?;
+            this.buf.get(range.clone()).map(|_| range)
+        };
+        let range = if let Some(range) = buffered(self) {
+            range
+        } else {
+            self.buf.resize(len.max(WINDOW).min(available), 0);
+            self.start = pos;
+            if let Err(e) = self.file.read_exact_at(&mut self.buf, pos) {
+                self.buf.clear();
+                return Err(e);
+            }
+            0..len
+        };
+        Ok(self.buf.get(range).unwrap_or_default())
+    }
+
+    fn is_zero(&mut self, from: u64, to: u64) -> io::Result<bool> {
+        let len = usize::try_from(to.saturating_sub(from)).unwrap_or(BLOCK);
+        Ok(self.at(from, len)?.iter().all(|byte| *byte == 0))
+    }
+
+    fn record_at(&mut self, pos: u64, seed: Seed) -> io::Result<Option<Found>> {
+        if self.at(pos, RECORD_MAGIC.len())? != RECORD_MAGIC {
+            return Ok(None);
+        }
+        let head = self.at(pos, RECORD_HEADER + MAX_STORED_KEY)?;
+        let Some((record, batch)) = Record::decode_head(head, seed, pos) else {
+            return Ok(None);
+        };
+        if record.end() > self.file_len {
+            return Ok(None);
+        }
+        let mut crc = 0;
+        let mut from = record.payload_offset();
+        while from < record.end() {
+            let left = usize::try_from(record.end().saturating_sub(from)).unwrap_or(WINDOW);
+            let part = self.at(from, left.min(WINDOW))?;
+            crc = crc32c::crc32c_append(crc, part);
+            from = from.saturating_add(part.len().try_into().unwrap_or(u64::MAX));
+        }
+        Ok(Some(Found {
+            payload_ok: crc == record.payload_crc,
+            record,
+            batch,
+        }))
+    }
+}
+
 /// Scans everything after the segment header.
 pub(crate) fn scan_segment(file: &impl VfsFile, seed: Seed) -> io::Result<ScanReport> {
-    unimplemented!()
+    let mut window = Window::new(file)?;
+    let mut report = ScanReport::default();
+    let mut gaps = Vec::new();
+    let mut gap = None;
+    let mut pos = BLOCK_U64;
+    while pos < window.file_len {
+        if let Some(found) = window.record_at(pos, seed)? {
+            if let Some(start) = gap.take() {
+                gaps.push(Gap {
+                    start,
+                    batch_before: report.last_batch(),
+                    batch_after: found.batch,
+                });
+            }
+            pos = align(found.record.end(), 8);
+            report.records.push(found);
+            continue;
+        }
+        if gap.is_none() {
+            let boundary = align(pos, BLOCK_U64);
+            if boundary > pos && window.is_zero(pos, boundary)? {
+                pos = boundary;
+                continue;
+            }
+            gap = Some(pos);
+        }
+        pos = pos.saturating_add(8);
+    }
+    let last = report.last_batch();
+    let damaged = gaps.iter().filter(|gap| gap.was_synced(last)).count();
+    report.damaged_areas = damaged.try_into().unwrap_or(u32::MAX);
+    report.torn_tail = gap.is_some() || damaged < gaps.len();
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -183,6 +309,13 @@ mod tests {
         // Damage the outer header, so that the scan searches through the payload.
         bytes[start(&all[0])] ^= 1;
         all.remove(0);
-        assert_eq!(scan(&bytes).records, all);
+        assert_eq!(
+            scan(&bytes),
+            ScanReport {
+                records: all,
+                damaged_areas: 1,
+                torn_tail: false
+            }
+        );
     }
 }

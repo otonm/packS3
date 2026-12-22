@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,7 +18,6 @@ clap = { version = "4.6", features = ["derive"] }
 crc32c = "0.6"
 parking_lot = "0.13"
 proptest = "1.12"
-sha2 = "0.11"
 rustix = { version = "1.1", features = ["fs"] }
 tempfile = "3"
 
@@ -26,6 +26,7 @@ unsafe_code = "forbid"
 missing_docs = "warn"
 unreachable_pub = "warn"
 unused_must_use = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

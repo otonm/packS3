@@ -8,9 +8,12 @@
         reason = "test code"
     )
 )]
+#![allow(dead_code, reason = "used from the next task on")]
 
 mod deletelog;
 mod format;
+#[doc(hidden)]
+pub mod fuzzing;
 mod index;
 mod key;
 mod realfs;
