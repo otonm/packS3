@@ -28,6 +28,8 @@ use tokio_rustls::rustls::{ServerConfig, crypto, version};
 
 /// Threads that read from the disks.
 const READERS: usize = 8;
+/// Most bytes read ahead for each connection. They do not count towards `upload_memory`.
+const READ_BUFFER: usize = 64 << 10;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Time for running requests to finish at shutdown.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -151,6 +153,7 @@ async fn accept(
                     let connection = http1::Builder::new()
                         .timer(TokioTimer::new())
                         .header_read_timeout(server.header_timeout)
+                        .max_buf_size(READ_BUFFER)
                         .serve_connection(TokioIo::new(stream), service);
                     watcher.watch(connection).await
                 };
