@@ -1,0 +1,228 @@
+//! Reading objects. Runs on any thread, beside the committer.
+
+use crate::error::StoreError;
+use crate::format::{Record, Seed, Uuid};
+use crate::index::{Index, ListPage, Loc};
+use crate::key::ObjectKey;
+use crate::segment;
+use crate::vfs::{Vfs, VfsFile};
+use bytes::Bytes;
+use parking_lot::Mutex;
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// Most segment files kept open for reading.
+const MAX_HANDLES: usize = 64;
+
+/// What the committer and the readers share.
+pub(crate) struct Shared<V: Vfs> {
+    pub(crate) vfs: V,
+    pub(crate) uuid: Uuid,
+    pub(crate) index: Index,
+    pub(crate) read_only: AtomicBool,
+    handles: Mutex<BTreeMap<u64, Handle<V::File>>>,
+    damaged_reads: AtomicU64,
+}
+
+struct Handle<F> {
+    file: Arc<F>,
+    used: Instant,
+}
+
+/// Properties of an object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectInfo {
+    /// Size in bytes.
+    pub size: u32,
+    /// Modification time, Unix seconds.
+    pub mtime: u32,
+    /// Entity tag, without quotes.
+    pub etag: String,
+}
+
+/// An object and its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Object {
+    /// Properties.
+    pub info: ObjectInfo,
+    /// Content.
+    pub body: Bytes,
+}
+
+impl<V: Vfs> Shared<V> {
+    pub(crate) fn new(vfs: V, uuid: Uuid) -> Self {
+        Self {
+            vfs,
+            uuid,
+            index: Index::default(),
+            read_only: AtomicBool::new(false),
+            handles: Mutex::new(BTreeMap::new()),
+            damaged_reads: AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn make_read_only(&self, why: &str) {
+        if !self.read_only.swap(true, Ordering::AcqRel) {
+            tracing::error!(why, "the store is now read-only");
+        }
+    }
+
+    pub(crate) fn segment_file(&self, id: u64) -> io::Result<Arc<V::File>> {
+        let mut handles = self.handles.lock();
+        if let Some(handle) = handles.get_mut(&id) {
+            handle.used = Instant::now();
+            return Ok(Arc::clone(&handle.file));
+        }
+        let file = Arc::new(self.vfs.open_read(&segment::path(id))?);
+        if handles.len() >= MAX_HANDLES {
+            let oldest = handles.iter().min_by_key(|(_, handle)| handle.used);
+            if let Some(id) = oldest.map(|(id, _)| *id) {
+                handles.remove(&id);
+            }
+        }
+        let handle = Handle {
+            file: Arc::clone(&file),
+            used: Instant::now(),
+        };
+        handles.insert(id, handle);
+        Ok(file)
+    }
+
+    /// Closes a segment that is about to be removed. False if it is being read right now.
+    pub(crate) fn release_segment(&self, id: u64) -> bool {
+        let mut handles = self.handles.lock();
+        let busy = handles
+            .get(&id)
+            .is_some_and(|handle| Arc::strong_count(&handle.file) > 1);
+        if !busy {
+            handles.remove(&id);
+        }
+        !busy
+    }
+
+    /// Reads a record as it is stored. The flag tells whether header and checksum are right.
+    pub(crate) fn read_record(&self, key: &ObjectKey, loc: Loc) -> io::Result<(Bytes, bool)> {
+        let id = u64::from(loc.segment);
+        let expected = Record {
+            key: key.clone(),
+            offset: loc.offset,
+            payload_len: loc.len,
+            mtime: loc.mtime,
+            payload_crc: 0,
+        };
+        let head = expected.payload_offset().saturating_sub(loc.offset.into());
+        let head = usize::try_from(head).map_err(io::Error::other)?;
+        let len = expected.end().saturating_sub(loc.offset.into());
+        let mut buf = vec![0; usize::try_from(len).map_err(io::Error::other)?];
+        self.segment_file(id)?
+            .read_exact_at(&mut buf, loc.offset.into())?;
+        let mut body = Bytes::from(buf);
+        let head = body.split_to(head);
+        let seed = Seed::new(&self.uuid, id);
+        let intact = Record::decode_head(&head, seed, loc.offset.into()).is_some_and(|(r, _)| {
+            r.key == *key && r.payload_len == loc.len && r.payload_crc == crc32c::crc32c(&body)
+        });
+        Ok((body, intact))
+    }
+}
+
+/// Read access to a store. Clones are cheap.
+pub struct Reader<V: Vfs> {
+    pub(crate) shared: Arc<Shared<V>>,
+}
+
+impl<V: Vfs> Clone for Reader<V> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl<V: Vfs> Reader<V> {
+    /// Reads an object. A damaged chunk is returned as stored, so that PBS notices and replaces it.
+    ///
+    /// # Errors
+    /// If the disk fails, or if an object that is not a chunk is damaged.
+    pub fn get(&self, key: &ObjectKey) -> Result<Option<Object>, StoreError> {
+        // Compaction can remove a segment between the lookup and the read. The index then
+        // already has the new position.
+        let mut attempts = 0_u8;
+        loop {
+            let Some(found) = self.shared.index.get(key) else {
+                return Ok(None);
+            };
+            let (body, intact) = match self.shared.read_record(key, found.loc) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound && attempts < 3 => {
+                    attempts = attempts.saturating_add(1);
+                    continue;
+                }
+                result => result?,
+            };
+            if !intact {
+                self.shared.damaged_reads.fetch_add(1, Ordering::Relaxed);
+                let (segment, offset) = (found.loc.segment, found.loc.offset);
+                tracing::error!(key = key.key(), segment, offset, "stored object is damaged");
+                if key.chunk_ref().is_none() {
+                    return Err(StoreError::Damaged);
+                }
+            }
+            let info = ObjectInfo {
+                size: found.loc.len,
+                mtime: found.loc.mtime,
+                etag: found.etag,
+            };
+            return Ok(Some(Object { info, body }));
+        }
+    }
+
+    /// Looks up an object without reading it.
+    #[must_use]
+    pub fn head(&self, key: &ObjectKey) -> Option<ObjectInfo> {
+        self.shared.index.get(key).map(|found| ObjectInfo {
+            size: found.loc.len,
+            mtime: found.loc.mtime,
+            etag: found.etag,
+        })
+    }
+
+    /// Up to `max` objects whose keys start with `prefix` and come after `after`. No disk access.
+    #[must_use]
+    pub fn list(&self, bucket: &str, prefix: &str, after: &str, max: usize) -> ListPage {
+        self.shared.index.list(bucket, prefix, after, max)
+    }
+
+    /// Number of objects.
+    #[must_use]
+    pub fn object_count(&self) -> usize {
+        self.shared.index.len()
+    }
+
+    /// Whether the store refuses changes.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.shared.is_read_only()
+    }
+
+    /// Number of reads that found damage.
+    #[must_use]
+    pub fn damaged_reads(&self) -> u64 {
+        self.shared.damaged_reads.load(Ordering::Relaxed)
+    }
+
+    /// Closes files that were not read for `age`, so that disks can stop. Returns how many stay
+    /// open.
+    #[must_use]
+    pub fn close_idle_files(&self, age: Duration) -> usize {
+        let mut handles = self.shared.handles.lock();
+        handles.retain(|_, handle| handle.used.elapsed() < age);
+        handles.len()
+    }
+}

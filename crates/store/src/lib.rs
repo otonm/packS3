@@ -8,19 +8,29 @@
         reason = "test code"
     )
 )]
-#![allow(dead_code, reason = "used from the next task on")]
 
+mod commit;
 mod deletelog;
+mod error;
 mod format;
 #[doc(hidden)]
 pub mod fuzzing;
 mod index;
 mod key;
+mod read;
 mod realfs;
+mod recovery;
 mod scan;
+mod segment;
+mod store;
 mod vfs;
 
+pub use commit::{Engine, Op, Options, PutMode, PutOutcome, Reply};
+pub use error::{OpenError, StoreError};
 pub use index::{ListEntry, ListPage};
 pub use key::{InvalidKey, MAX_KEY_LEN, ObjectKey};
+pub use read::{Object, ObjectInfo, Reader};
 pub use realfs::{RealFile, RealFs};
+pub use recovery::create_store;
+pub use store::{QUEUE_LEN, Store};
 pub use vfs::{Vfs, VfsFile};

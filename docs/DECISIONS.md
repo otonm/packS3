@@ -14,3 +14,13 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **What:** `Vfs::open_append` and `VfsFile::try_lock`, which section 5.2 of `PLAN.md` does not list.
 - **Why:** recovery adds footers to existing segments and locks `STORE`. Both must go through `Vfs` to be testable.
 - **Invariant:** I8 (lock). I3 is unaffected: footers go after the end of the file.
+
+## 2026-12-22: recovery syncs the segment directory first
+- **What:** the segment directory is synced before the delete log records which ids are in use.
+- **Why:** the crash tests found that a name seen only in the page cache could vanish after the log had recorded its id. The store then refused to open. Fixed in the design, section 5.5.
+- **Invariant:** I8.
+
+## 2026-12-22: one lock for the index
+- **What:** one `RwLock` for the whole index instead of one per datastore.
+- **Why:** there is one writer, and a listing page holds the lock for at most 1001 entries.
+- **Invariant:** none.

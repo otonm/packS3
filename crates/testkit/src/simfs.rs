@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use store::{Vfs, VfsFile};
 
 const BLOCK: usize = 4096;
@@ -57,6 +57,33 @@ pub struct SimFile {
     locked: Mutex<bool>,
 }
 
+#[derive(Debug, Default)]
+struct Gate {
+    held: bool,
+    waiting: u32,
+}
+
+type SharedGate = Arc<(Mutex<Gate>, Condvar)>;
+
+/// Keeps file syncs waiting until dropped. See [`SimFs::hold_syncs`].
+#[derive(Debug)]
+pub struct SyncHold(SharedGate);
+
+impl SyncHold {
+    /// Blocks until a sync is waiting.
+    pub fn wait_for_sync(&self) {
+        let gate = lock(&self.0.0);
+        drop(self.0.1.wait_while(gate, |gate| gate.waiting == 0));
+    }
+}
+
+impl Drop for SyncHold {
+    fn drop(&mut self) {
+        lock(&self.0.0).held = false;
+        self.0.1.notify_all();
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct Inode {
     /// What processes read.
@@ -91,6 +118,7 @@ struct State {
     counts: HashMap<OpKind, u64>,
     rewritten: u64,
     free: u64,
+    gate: SharedGate,
     rng: Rng,
 }
 
@@ -228,6 +256,7 @@ impl SimFs {
             counts: HashMap::new(),
             rewritten: 0,
             free: 1 << 40,
+            gate: SharedGate::default(),
             rng: Rng(seed),
         })
     }
@@ -278,6 +307,7 @@ impl SimFs {
             counts: HashMap::new(),
             rewritten: 0,
             free: old.free,
+            gate: SharedGate::default(),
             rng,
         })
     }
@@ -293,6 +323,7 @@ impl SimFs {
         state.stop_after = None;
         state.counts.clear();
         state.rewritten = 0;
+        state.gate = SharedGate::default();
         Self::from_state(state)
     }
 
@@ -322,6 +353,12 @@ impl SimFs {
         lock(&self.state).stop_after = Some(n);
     }
 
+    /// Whether the disk still answers. See [`Self::stop_after`].
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        lock(&self.state).stop_after != Some(0)
+    }
+
     /// Number of operations of this kind so far.
     #[must_use]
     pub fn count(&self, op: OpKind) -> u64 {
@@ -334,10 +371,47 @@ impl SimFs {
         lock(&self.state).counts.values().sum()
     }
 
+    /// Number of operations so far that change the disk, as counted by [`Self::stop_after`].
+    #[must_use]
+    pub fn changes(&self) -> u64 {
+        let state = lock(&self.state);
+        let changes = state.counts.iter().filter(|(op, _)| op.changes_disk());
+        changes.map(|(_, count)| count).sum()
+    }
+
     /// Number of writes to blocks that had already been synced (invariant I3).
     #[must_use]
     pub fn rewritten_blocks(&self) -> u64 {
         lock(&self.state).rewritten
+    }
+
+    /// Damages one byte on disk.
+    pub fn damage(&self, path: &str, offset: usize) {
+        let mut state = lock(&self.state);
+        let inode = state.names[Path::new(path)];
+        let file = &mut state.inodes[inode];
+        file.cache[offset] ^= 1;
+        file.disk[offset] ^= 1;
+    }
+
+    /// Names in a directory as processes see them, without counting as an operation.
+    #[must_use]
+    pub fn names(&self, dir: &str) -> Vec<String> {
+        let state = lock(&self.state);
+        let inside = state
+            .names
+            .keys()
+            .filter(|p| p.parent() == Some(Path::new(dir)));
+        let name = |p: &PathBuf| Some(p.file_name()?.to_str()?.to_owned());
+        inside.filter_map(name).collect()
+    }
+
+    /// Makes file syncs wait until the returned guard is dropped.
+    #[must_use]
+    pub fn hold_syncs(&self) -> SyncHold {
+        let gate = Arc::clone(&lock(&self.state).gate);
+        lock(&gate.0).held = true;
+        SyncHold(gate)
     }
 
     /// Sets the value `free_bytes` reports.
@@ -446,6 +520,15 @@ impl VfsFile for SimFile {
     }
 
     fn sync_all(&self) -> io::Result<()> {
+        let gate = Arc::clone(&lock(&self.state).gate);
+        let mut waiting = lock(&gate.0);
+        if waiting.held {
+            waiting.waiting += 1;
+            gate.1.notify_all();
+            drop(gate.1.wait_while(waiting, |gate| gate.held));
+        } else {
+            drop(waiting);
+        }
         let mut state = lock(&self.state);
         let result = state.begin(OpKind::Sync);
         if result.is_err() && state.stop_after == Some(0) {

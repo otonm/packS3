@@ -2,4 +2,4 @@
 
 mod simfs;
 
-pub use simfs::{OpKind, SimFile, SimFs};
+pub use simfs::{OpKind, SimFile, SimFs, SyncHold};

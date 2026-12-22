@@ -1,0 +1,43 @@
+name: nightly
+# The long versions of the crash tests, and mutation testing of the code that must not lose data.
+on:
+  pull_request:
+    paths: [".github/workflows/nightly.yml"]
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [matches_model, matches_model_with_faults]
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./dev env MODEL_CASES=200000 cargo test --locked -p store --test model -- --exact ${{ matrix.test }}
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          ./dev env MODEL_CASES=100 PROPTEST_MAX_SHRINK_ITERS=0
+          cargo mutants -p store --test-tool nextest --shard ${{ matrix.shard }}/8 --output /src
+          -f crates/store/src/format.rs -f crates/store/src/deletelog.rs -f crates/store/src/scan.rs
+          -f crates/store/src/segment.rs -f crates/store/src/commit.rs -f crates/store/src/recovery.rs
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: mutants.out/*.txt

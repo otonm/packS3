@@ -87,6 +87,7 @@ If the process dies but the kernel survives, the new process can read data that 
 
 - **Earlier batches** of an unsealed segment are durable: batch N+1 is written only after batch N was synced.
 - **The final batch** of an unsealed segment is uncertain. Before opening the listener, write its live, valid records again through the normal commit path into a new segment, then mark the originals dead. This costs at most one batch per unclean start.
+- **Segment names** may exist only in memory. Sync the segment directory before the delete log records their ids as used. *(Found by the crash tests.)*
 - **The delete log** is rewritten and synced before anything is unlinked (P7.4 steps 8 and 9, unchanged).
 - **Compaction outputs** follow 5.6.
 

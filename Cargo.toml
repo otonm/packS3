@@ -15,11 +15,18 @@ store = { path = "crates/store" }
 testkit = { path = "crates/testkit" }
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
+bytes = "1.12"
 crc32c = "0.6"
 parking_lot = "0.13"
 proptest = "1.12"
+thiserror = "2"
+tracing = "0.1"
 rustix = { version = "1.1", features = ["fs"] }
 tempfile = "3"
+
+# The crash tests run thousands of small stores.
+[profile.dev]
+opt-level = 1
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

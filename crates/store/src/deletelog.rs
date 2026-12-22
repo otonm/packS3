@@ -1,6 +1,10 @@
 //! Encoding of the delete log: which records are dead and which segments are gone.
 
 use crate::format::{BLOCK, Block, Reader, crc_matches};
+use crate::vfs::{Vfs, VfsFile};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
 
 const MAGIC: [u8; 4] = *b"PS3D";
 const VERSION: u16 = 1;
@@ -84,6 +88,109 @@ impl LogBlock {
             sequence,
             floor,
         })
+    }
+}
+
+pub(crate) const DIR: &str = "deletes";
+
+pub(crate) fn path(generation: u64) -> PathBuf {
+    Path::new(DIR).join(format!("{generation:010}.log"))
+}
+
+/// The generation that entries are added to.
+pub(crate) struct LogFile<F> {
+    file: F,
+    pub(crate) generation: u64,
+    pub(crate) len: u64,
+}
+
+impl<F: VfsFile> LogFile<F> {
+    /// Starts a generation. Its name and entries are durable when this returns.
+    pub(crate) fn create<V: Vfs<File = F>>(
+        vfs: &V,
+        generation: u64,
+        blocks: &[u8],
+    ) -> io::Result<Self> {
+        let file = vfs.create_new(&path(generation))?;
+        let mut log = Self {
+            file,
+            generation,
+            len: 0,
+        };
+        log.append(blocks)?;
+        vfs.sync_dir(Path::new(DIR))?;
+        Ok(log)
+    }
+
+    /// Adds blocks and syncs. After an error, this file must not be written again.
+    pub(crate) fn append(&mut self, blocks: &[u8]) -> io::Result<()> {
+        self.file.write_all_vectored_at(&[blocks], self.len)?;
+        self.file.sync_all()?;
+        let added = u64::try_from(blocks.len()).map_err(io::Error::other)?;
+        self.len = self.len.saturating_add(added);
+        Ok(())
+    }
+}
+
+/// Encodes entries into as many blocks as needed, at least one.
+pub(crate) fn encode_blocks(entries: &[Entry], floor: u64, sequence: &mut u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = entries;
+    loop {
+        let (now, later) = rest.split_at(rest.len().min(ENTRIES_PER_BLOCK));
+        *sequence = sequence.saturating_add(1);
+        let block = LogBlock {
+            sequence: *sequence,
+            floor,
+            entries: now.to_vec(),
+        };
+        out.extend(block.encode());
+        rest = later;
+        if rest.is_empty() {
+            return out;
+        }
+    }
+}
+
+/// What all generations together say.
+#[derive(Debug, Default)]
+pub(crate) struct LogState {
+    pub(crate) dead: BTreeMap<u64, BTreeSet<u32>>,
+    pub(crate) retired: BTreeSet<u64>,
+    pub(crate) floor: u64,
+    pub(crate) sequence: u64,
+}
+
+impl LogState {
+    pub(crate) fn read(&mut self, file: &impl VfsFile, generation: u64) -> io::Result<()> {
+        let mut invalid = false;
+        let mut offset = 0_u64;
+        let len = file.len()?;
+        while let Some(end) = offset.checked_add(4096).filter(|end| *end <= len) {
+            let mut block = [0; BLOCK];
+            file.read_exact_at(&mut block, offset)?;
+            offset = end;
+            let Some(block) = LogBlock::decode(&block) else {
+                invalid = true;
+                continue;
+            };
+            if std::mem::take(&mut invalid) {
+                tracing::error!(generation, offset, "part of the delete log is damaged");
+            }
+            self.floor = self.floor.max(block.floor);
+            self.sequence = self.sequence.max(block.sequence);
+            for entry in block.entries {
+                match entry {
+                    Entry::Delete { segment, offset } => {
+                        self.dead.entry(segment).or_default().insert(offset);
+                    }
+                    Entry::Retire { segment } => {
+                        self.retired.insert(segment);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 

@@ -61,12 +61,20 @@ struct Bucket {
     keyed: BTreeMap<Box<str>, (Loc, u32)>,
 }
 
+/// The entity tag an object with this key and content gets.
+pub(crate) fn etag(key: &ObjectKey, len: u32, payload_crc: u32) -> String {
+    key.chunk_ref().map_or_else(
+        || keyed_etag(len, payload_crc),
+        |(_, digest)| chunk_etag(&digest),
+    )
+}
+
 fn chunk_etag(digest: &Digest) -> String {
     hex(digest.get(..16).unwrap_or_default())
 }
 
-fn keyed_etag(loc: Loc, payload_crc: u32) -> String {
-    format!("{payload_crc:08x}-{:x}", loc.len)
+fn keyed_etag(len: u32, payload_crc: u32) -> String {
+    format!("{payload_crc:08x}-{len:x}")
 }
 
 fn entry(key: String, loc: Loc, etag: String) -> ListEntry {
@@ -148,7 +156,7 @@ impl Index {
             return Some(Indexed { loc, etag });
         }
         let (loc, crc) = *bucket.keyed.get(key.key())?;
-        let etag = keyed_etag(loc, crc);
+        let etag = keyed_etag(loc.len, crc);
         Some(Indexed { loc, etag })
     }
 
@@ -186,7 +194,7 @@ impl Index {
         };
         let keyed = bucket.keyed.range::<str, _>((start, Bound::Unbounded));
         let keyed =
-            keyed.map(|(key, (loc, crc))| entry(key.to_string(), *loc, keyed_etag(*loc, *crc)));
+            keyed.map(|(key, (loc, crc))| entry(key.to_string(), *loc, keyed_etag(loc.len, *crc)));
         let mut sources = vec![source(keyed)];
         for (space, chunks) in &bucket.spaces {
             if let Some(first) = first_digest(space, start) {
