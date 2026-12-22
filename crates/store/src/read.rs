@@ -232,6 +232,7 @@ impl<V: Vfs> Reader<V> {
 mod tests {
     use super::*;
     use crate::realfs::RealFs;
+    use crate::{Engine, ObjectKey, Op, Options, PutMode};
 
     #[test]
     fn a_segment_is_not_released_while_it_is_read() {
@@ -244,5 +245,38 @@ mod tests {
         assert!(!shared.release_segment(1));
         drop(reading);
         assert!(shared.release_segment(1));
+    }
+
+    #[test]
+    fn a_dead_segment_is_removed_once_nobody_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [segment::DIR, crate::deletelog::DIR] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let fs = RealFs::new(dir.path());
+        crate::create_store(&fs, [1; 16], 1).unwrap();
+        // Every record gets a segment of its own.
+        let options = Options {
+            segment_records: 1,
+            ..Options::default()
+        };
+        let mut engine = Engine::open(fs, options).unwrap();
+        let mut put = |body: &'static [u8]| {
+            engine.apply_batch(vec![Op::Put {
+                key: ObjectKey::new("b", "k").unwrap(),
+                body: body.into(),
+                mode: PutMode::Replace,
+                reply: Box::new(|result| assert!(result.is_ok())),
+            }]);
+            engine.reader()
+        };
+        let first = dir.path().join(segment::path(1));
+        let reading = put(b"1").shared.segment_file(1).unwrap();
+        put(b"2");
+        put(b"3");
+        assert!(first.exists());
+        drop(reading);
+        put(b"4");
+        assert!(!first.exists());
     }
 }

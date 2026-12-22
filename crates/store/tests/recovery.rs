@@ -318,3 +318,20 @@ fn modification_time_is_now_and_survives_a_rewrite() {
     let engine = open(&fs.process_crash());
     assert_eq!(engine.reader().head(&key("a")).unwrap().mtime, mtime);
 }
+
+/// Every start writes a new log, which has to repeat what the old one said.
+#[test]
+fn deletes_survive_several_restarts() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put_new(&mut engine, &chunk(1), b"x");
+    put_new(&mut engine, &chunk(2), b"y");
+    delete(&mut engine, &chunk(1));
+    engine.close();
+    for _ in 0..3 {
+        let engine = open(&fs);
+        assert_eq!(get(&engine, &chunk(1)), None);
+        assert_eq!(get(&engine, &chunk(2)).unwrap(), b"y");
+        engine.close();
+    }
+}

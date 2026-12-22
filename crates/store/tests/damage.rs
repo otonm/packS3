@@ -13,7 +13,7 @@ use common::{
     Done, EIO, chunk, delete, get, key, new_store, open, options, put, put_new, try_open,
 };
 use std::path::Path;
-use store::{Engine, Op, OpenError, Options, PutMode, RealFs, StoreError, Vfs};
+use store::{Engine, Op, OpenError, Options, PutMode, RealFs, StoreError, Vfs, VfsFile};
 use testkit::{OpKind, SimFs};
 
 const FIRST: &str = "segments/0000000001.seg";
@@ -50,6 +50,17 @@ fn a_bad_sector_costs_only_the_object_on_it() {
     assert_eq!(get(&engine, &chunk(1)).unwrap(), [1; 9000]);
     assert_eq!(get(&engine, &chunk(2)), None);
     assert_eq!(get(&engine, &chunk(3)).unwrap(), [3; 9000]);
+}
+
+/// A footer would make the loss permanent, although the sector may be readable again later.
+#[test]
+fn a_segment_with_a_bad_sector_gets_no_footer() {
+    let fs = unsealed();
+    let len = || fs.open_read(Path::new(FIRST)).unwrap().len().unwrap();
+    let before = len();
+    fs.break_sector(FIRST, 4);
+    assert_eq!(open(&fs).reader().object_count(), 2);
+    assert_eq!(len(), before);
 }
 
 #[test]
