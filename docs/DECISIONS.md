@@ -100,3 +100,13 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 - **What:** `mimalloc` stays for now, as planned. In a test with 200 uploads and 4 threads it kept up to 50 MiB, the system's allocator 14 MiB.
 - **Why:** the amount is limited by the number of threads. The performance test decides, because it shows the speed too.
 - **Invariant:** I9.
+
+## 2026-12-22: no image scanner
+- **What:** `cargo deny` checks the dependencies for known vulnerabilities on every change and every night, instead of an image scanner.
+- **Why:** the image contains one static program and nothing else. Scanners look for packages, and there are none.
+- **Invariant:** none.
+
+## 2026-12-22: the image is built by the owner
+- **What:** nothing is published. The README explains `docker save` and `docker load`.
+- **Why:** publishing was not asked for. It can be added later.
+- **Invariant:** none.

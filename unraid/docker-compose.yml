@@ -1,0 +1,19 @@
+services:
+  pbs-s3d:
+    image: pbs-s3d:latest
+    container_name: pbs-s3d
+    restart: unless-stopped
+    stop_grace_period: 60s
+    ports: ["9443:9443"]
+    volumes:
+      - /mnt/user/pbs-s3:/data
+      - /mnt/user/appdata/pbs-s3d:/config:ro
+    user: "99:100"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}

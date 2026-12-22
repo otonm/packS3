@@ -1,0 +1,40 @@
+#!/bin/sh
+# Builds the image and runs it with the settings of docker-compose.yml.
+set -eu
+cd "$(dirname "$0")/.."
+docker=docker
+docker info >/dev/null 2>&1 || docker="sudo docker"
+$docker build -q -t pbs-s3d:latest . >/dev/null
+name=pbs-s3d-test-$$
+data=$name-data config=$name-config
+helper=busybox:1.37
+trap '$docker rm -f $name >/dev/null 2>&1; $docker volume rm $data $config >/dev/null' EXIT
+# /data and /config like the shares on Unraid: owned by 99:100, with config.toml in place.
+$docker run --rm -i -v $data:/data -v $config:/config $helper \
+    sh -c 'cat > /config/config.toml && chown -R 99:100 /data /config' < unraid/config.toml
+limits="--user 99:100 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 1g"
+keys=$($docker run --rm $limits -v $data:/data -v $config:/config pbs-s3d init --config /config/config.toml)
+value() { echo "$keys" | sed -n "s/^$1: *//p"; }
+$docker run -d --name $name $limits --stop-timeout 60 --health-interval 1s -p 127.0.0.1::9443 \
+    -v $data:/data -v $config:/config:ro pbs-s3d >/dev/null
+for _ in $(seq 30); do
+    state=$($docker inspect -f '{{.State.Health.Status}}' $name)
+    [ "$state" = healthy ] && break
+    sleep 1
+done
+[ "$state" = healthy ] || { $docker logs $name; exit 1; }
+echo "ok: starts read-only as 99:100 and is healthy"
+
+url=https://$($docker port $name 9443 | head -1)/pbs/store/hello
+curl="curl -sSkf --aws-sigv4 aws:amz:us-west-1:s3 --user $(value 'Access key'):$(value 'Secret key')"
+hash=$(printf hello | sha256sum | cut -d' ' -f1)
+$curl -X PUT -H "x-amz-content-sha256: $hash" -H 'Content-Type: application/octet-stream' --data-binary hello "$url"
+[ "$($curl "$url")" = hello ]
+echo "ok: stores and returns an object"
+
+$docker stop $name >/dev/null
+[ "$($docker inspect -f '{{.State.ExitCode}}' $name)" = 0 ]
+# Header, one record, footer and trailer: the segment was sealed.
+[ "$($docker run --rm -v $data:/data:ro $helper stat -c %s /data/segments/0000000001.seg)" = 16384 ]
+echo "ok: stops cleanly and seals the segment"
+$docker run --rm $limits -v $data:/data:ro -v $config:/config:ro pbs-s3d fsck --config /config/config.toml

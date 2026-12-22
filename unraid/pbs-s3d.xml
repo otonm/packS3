@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>pbs-s3d</Name>
+  <Repository>pbs-s3d:latest</Repository>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>S3 server for Proxmox Backup Server. Packs chunks into large files instead of creating one file for each. Run "init" once before the first start, see the README.</Overview>
+  <Category>Backup:</Category>
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=1g --stop-timeout=60 --log-opt max-size=10m --log-opt max-file=3</ExtraParams>
+  <Config Name="Port" Target="9443" Default="9443" Mode="tcp" Description="HTTPS port for Proxmox Backup Server" Type="Port" Display="always" Required="true" Mask="false">9443</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/pbs-s3" Mode="rw" Description="Share for the backups" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/pbs-s3</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/pbs-s3d" Mode="ro" Description="config.toml, keys and certificate" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/pbs-s3d</Config>
+</Container>
