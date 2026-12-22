@@ -9,3 +9,8 @@ Deviations from `PLAN.md` and the design in `docs/superpowers/specs/`, newest la
 
 ## 2026-12-22: `toml`
 - `PLAN.md` lists 0.9. The current release is 1.2. The version is settled when configuration is written (Task 9).
+
+## 2026-12-22: two additions to the `Vfs` traits
+- **What:** `Vfs::open_append` and `VfsFile::try_lock`, which section 5.2 of `PLAN.md` does not list.
+- **Why:** recovery adds footers to existing segments and locks `STORE`. Both must go through `Vfs` to be testable.
+- **Invariant:** I8 (lock). I3 is unaffected: footers go after the end of the file.

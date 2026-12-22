@@ -8,3 +8,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rustix.workspace = true
+store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
