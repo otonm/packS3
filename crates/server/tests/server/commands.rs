@@ -178,11 +178,34 @@ async fn wrong_credentials_are_refused_and_logged() {
     let server = home.start();
     let mut connection = server.connect().await;
     connection.client.secret_key = "wrong".into();
-    let reply = connection.try_send(Method::GET, "/", &[], "").await;
-    assert_eq!(reply.unwrap().status, 403);
+    for _ in 0..50 {
+        let reply = connection.try_send(Method::GET, "/", &[], "").await;
+        assert_eq!(reply.unwrap().status, 403);
+    }
     let log = std::fs::read_to_string(home.path("log.txt")).unwrap();
     assert!(
         log.contains("refused") && log.contains("127.0.0.1"),
         "{log}"
     );
+    // Nobody can fill the disk with these.
+    assert!(log.lines().count() < 10, "{log}");
+}
+
+#[tokio::test]
+async fn usual_replies_are_not_logged_but_disk_errors_are() {
+    let home = Home::new("");
+    let server = home.start();
+    let mut connection = server.connect().await;
+    let log = || std::fs::read_to_string(home.path("log.txt")).unwrap();
+    connection.put(&chunk(1), "data").await.unwrap();
+    let before = log();
+    let again = connection.put(&chunk(1), "data").await.unwrap();
+    assert_eq!(again.status, 412);
+    assert_eq!(connection.get(&chunk(2)).await.status, 404);
+    assert_eq!(log(), before);
+    let segment = home.path("data/segments/0000000001.seg");
+    let segment = std::fs::File::options().write(true).open(segment);
+    segment.unwrap().set_len(4096).unwrap();
+    assert_eq!(connection.get(&chunk(1)).await.status, 500);
+    assert!(log().contains("ERROR s3api"), "{}", log());
 }
