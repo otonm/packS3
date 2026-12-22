@@ -1,0 +1,12 @@
+#!/bin/sh
+# Builds the server and tests it with the S3 client of Proxmox Backup Server.
+set -eu
+cd "$(dirname "$0")/.."
+docker=docker
+docker info >/dev/null 2>&1 || docker="sudo docker"
+target=x86_64-unknown-linux-musl
+./dev cargo build --release --locked --target $target -p server
+mkdir -p dist
+./dev cp /cache/target/$target/release/pbs-s3d dist/
+$docker build -q -t pbs-s3d-proxmox-client proxmox-client
+exec $docker run --rm --init -v "$PWD/dist/pbs-s3d:/pbs-s3d:ro" pbs-s3d-proxmox-client
