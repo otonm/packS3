@@ -2,7 +2,7 @@
 
 use crate::error::StoreError;
 use crate::format::{Record, Seed, Uuid};
-use crate::index::{Index, ListPage, Loc};
+use crate::index::{BucketUsage, Index, ListPage, Loc};
 use crate::key::ObjectKey;
 use crate::segment;
 use crate::vfs::{Vfs, VfsFile};
@@ -227,6 +227,20 @@ impl<V: Vfs> Reader<V> {
     #[must_use]
     pub fn object_count(&self) -> usize {
         self.shared.index.len()
+    }
+
+    /// What each bucket holds. No disk access.
+    #[must_use]
+    pub fn usage(&self) -> Vec<BucketUsage> {
+        self.shared.index.usage()
+    }
+
+    /// Free space for new data.
+    ///
+    /// # Errors
+    /// If the filesystem does not tell.
+    pub fn free_bytes(&self) -> io::Result<u64> {
+        self.shared.vfs.free_bytes()
     }
 
     /// Whether the store refuses changes.

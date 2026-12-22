@@ -5,8 +5,11 @@ mod config;
 mod init;
 mod progress;
 mod serve;
+mod web;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer;
@@ -28,7 +31,7 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Run the server.
+    /// Run the server. The first start creates everything that is missing.
     Serve {
         #[arg(long)]
         config: PathBuf,
@@ -62,11 +65,22 @@ fn main() -> anyhow::Result<()> {
             log_level,
         } => {
             start_logging(log_level);
-            serve::run(&config::Config::load(&config)?, accept_missing_segments)
+            match serve::run(&config, accept_missing_segments)? {
+                serve::End::Stop => Ok(()),
+                serve::End::Restart => restart(),
+            }
         }
         Command::Fsck { config } => fsck(&config::Config::load(&config)?),
         Command::Healthcheck { port } => admin::healthcheck(port),
     }
+}
+
+/// Replaces this process by a new one with the same arguments. A container keeps running.
+fn restart() -> anyhow::Result<()> {
+    let error = std::process::Command::new(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    Err(error).context("cannot start again")
 }
 
 fn fsck(config: &config::Config) -> anyhow::Result<()> {

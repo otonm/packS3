@@ -11,19 +11,23 @@ PBS stores backups as many small chunks. Most S3 servers create a file or more f
 
 1. **Create a share** named `pbs-s3` on the array, without a cache pool. Split level: split any directory. Minimum free space: at least 2 GiB.
 
-2. **Create the configuration.** Copy [unraid/config.toml](unraid/config.toml) to `/mnt/user/appdata/pbs-s3d/config.toml`, then run this in Unraid's terminal:
+2. **Add the template.** Run this in Unraid's terminal:
 
    ```sh
-   chown -R 99:100 /mnt/user/pbs-s3 /mnt/user/appdata/pbs-s3d
-   docker run --rm -v /mnt/user/pbs-s3:/data -v /mnt/user/appdata/pbs-s3d:/config \
-       ghcr.io/otonm/pbs-s3d init --config /config/config.toml
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-pbs-s3d.xml \
+       https://raw.githubusercontent.com/otonm/pbs-s3d/main/unraid/pbs-s3d.xml
    ```
 
-   It prints the access key, secret key and fingerprint for PBS. If the download is denied, log in first with `docker login ghcr.io` and a GitHub token with the `read:packages` scope.
+   Then choose `pbs-s3d` under Docker > Add Container, check the ports and folders, and press Apply. The first start creates the settings, the keys and an empty store.
 
-3. **Start the server** with [unraid/docker-compose.yml](unraid/docker-compose.yml). Or copy [unraid/pbs-s3d.xml](unraid/pbs-s3d.xml) to `/boot/config/plugins/dockerMan/templates-user/my-pbs-s3d.xml` and choose it under Docker > Add Container.
+   If the download of the image is denied, log in first with `docker login ghcr.io` and a GitHub token with the `read:packages` scope. Without Unraid's templates, use [unraid/docker-compose.yml](unraid/docker-compose.yml) and give both folders to user 99, group 100.
 
-4. **Connect PBS**, in its shell. The local cache needs 64 to 128 GiB, best on a disk of its own.
+3. **Open the web page** at `http://<address of Unraid>:9080`. It shows the keys for PBS, what is stored, and the settings.
+
+   > [!CAUTION]
+   > The page has no login. Everybody in your network can read the keys there and delete backups with them. Never make its port reachable from the internet.
+
+4. **Connect PBS** with the values from the web page. The local cache needs 64 to 128 GiB, best on a disk of its own.
 
    ```sh
    proxmox-backup-manager s3 endpoint create unraid --endpoint <address of Unraid> --port 9443 \
@@ -36,6 +40,7 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 
 ## Use
 
+- **Settings** are changed on the web page. Saving restarts the server and interrupts running backups. Open the page by IP address or by a local name such as `tower.local`. Other names are refused, so that websites cannot get at the keys.
 - **Update:** pull the new image and recreate the container. Older versions have tags such as `sha-1a2b3c4`.
 - **Free space** comes back after garbage collection in PBS and a minute without uploads. This needs 2 GiB of free space.
 - **Check all data:** stop the server, then run the following. It changes nothing.
@@ -50,6 +55,7 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 - **Crash or power failure:** start the server again, and let Unraid's parity check finish.
 - **"segments are missing" or "the delete log is missing":** a disk is probably missing. Bring it back. If it is lost for good, start once with `serve --config /config/config.toml --accept-missing-segments`, then verify the datastore in PBS. **This is final:** the missing files are deleted if the disk ever returns.
 - **"the store is now read-only":** writing failed, for example because the array is full. Restores still work. Fix the cause and restart.
+- **"config.toml is missing" or "No such file" for the keys:** data and settings do not belong together, or one of the two folders is not there. Nothing is created in this case, so that no disk is mistaken for a new one.
 - **Damaged chunks** are found by a verification in PBS and uploaded again with the next backup that contains them.
 
 This is not a second copy of your backups. If Unraid is a VM on the Proxmox host that you back up, keep the backup of that VM somewhere else.

@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.source=https://github.com/otonm/pbs-s3d
 COPY --from=build /pbs-s3d /pbs-s3d
 # nobody:users on Unraid.
 USER 99:100
-EXPOSE 9443
+EXPOSE 9443 9080
 HEALTHCHECK --interval=30s --timeout=6s --start-period=5m CMD ["/pbs-s3d", "healthcheck"]
 ENTRYPOINT ["/pbs-s3d"]
 CMD ["serve", "--config", "/config/config.toml"]

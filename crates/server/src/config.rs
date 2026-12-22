@@ -1,20 +1,30 @@
 //! The configuration file and the secrets next to it.
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use s3s::auth::SecretKey;
-use serde::{Deserialize, Deserializer};
-use std::net::SocketAddr;
+use s3s::region::Region;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fs::File;
+use std::io::Write as _;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(crate) const ADMIN_PORT: u16 = 9000;
+const WEB_PORT: u16 = 9080;
+/// More would not fit into memory.
+const MAX_CONNECTIONS: usize = 100_000;
+const DEFAULT: &str = include_str!("default.toml");
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     pub(crate) data_dir: PathBuf,
     pub(crate) listen: SocketAddr,
+    /// Address of the web page.
+    #[serde(default = "web_listen")]
+    pub(crate) web_listen: SocketAddr,
     /// Port on 127.0.0.1 for health and metrics.
     #[serde(default = "admin_port")]
     pub(crate) admin_port: u16,
@@ -81,6 +91,10 @@ impl Default for Limits {
     }
 }
 
+fn web_listen() -> SocketAddr {
+    (Ipv4Addr::UNSPECIFIED, WEB_PORT).into()
+}
+
 fn admin_port() -> u16 {
     ADMIN_PORT
 }
@@ -110,19 +124,125 @@ fn seconds<'de, D: Deserializer<'de>>(from: D) -> Result<Duration, D::Error> {
 impl Config {
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
-        let config: Self = toml::from_str(&text).with_context(|| path.display().to_string())?;
+        Self::parse(&text).with_context(|| path.display().to_string())
+    }
+
+    /// What a new installation starts with.
+    pub(crate) fn new() -> anyhow::Result<Self> {
+        Self::parse(DEFAULT)
+    }
+
+    fn parse(text: &str) -> anyhow::Result<Self> {
+        let config: Self = toml::from_str(text)?;
         ensure!(!config.buckets.is_empty(), "no buckets are configured");
         for bucket in &config.buckets {
             let valid = s3s::path::check_bucket_name(bucket);
             ensure!(valid, "{bucket:?} is not a valid bucket name");
         }
-        ensure!(config.limits.connections > 0, "connections must not be 0");
+        let connections = config.limits.connections;
+        ensure!(
+            (1..=MAX_CONNECTIONS).contains(&connections),
+            "connections must be 1 to {MAX_CONNECTIONS}"
+        );
+        config.region()?;
         Ok(config)
+    }
+
+    pub(crate) fn region(&self) -> anyhow::Result<Region> {
+        let region = Region::new(self.region.as_str().into());
+        region.map_err(|_| anyhow!("{:?} is not a valid region", self.region))
     }
 }
 
+/// What the web page can change. Sizes are in MiB, times in seconds.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Settings {
+    region: String,
+    buckets: Vec<String>,
+    upload_memory: usize,
+    download_memory: usize,
+    connections: usize,
+    header_timeout: u32,
+    progress_timeout: u32,
+    compaction: bool,
+    rate: usize,
+    idle: u32,
+}
+
+impl Settings {
+    pub(crate) fn of(config: &Config) -> Self {
+        // They were read as whole seconds that fit.
+        let seconds = |time: Duration| u32::try_from(time.as_secs()).unwrap_or(u32::MAX);
+        let (limits, compaction) = (&config.limits, &config.compaction);
+        Self {
+            region: config.region.clone(),
+            buckets: config.buckets.clone(),
+            upload_memory: limits.upload_memory >> 20,
+            download_memory: limits.download_memory >> 20,
+            connections: limits.connections,
+            header_timeout: seconds(limits.header_timeout),
+            progress_timeout: seconds(limits.progress_timeout),
+            compaction: compaction.enabled,
+            rate: compaction.rate >> 20,
+            idle: seconds(compaction.idle),
+        }
+    }
+}
+
+/// Changes the settings in the configuration file and keeps the rest. Comments are lost.
+pub(crate) fn save(path: &Path, settings: &Settings) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
+    let mut config: toml::Table = text.parse()?;
+    let mib = |size: usize| toml::Value::from(format!("{size}MiB"));
+    config.insert("region".into(), settings.region.clone().into());
+    config.insert("buckets".into(), settings.buckets.clone().into());
+    let limits = section(&mut config, "limits")?;
+    limits.insert("upload_memory".into(), mib(settings.upload_memory));
+    limits.insert("download_memory".into(), mib(settings.download_memory));
+    let connections = i64::try_from(settings.connections)?;
+    limits.insert("connections".into(), connections.into());
+    limits.insert("header_timeout".into(), settings.header_timeout.into());
+    limits.insert("progress_timeout".into(), settings.progress_timeout.into());
+    let compaction = section(&mut config, "compaction")?;
+    compaction.insert("enabled".into(), settings.compaction.into());
+    compaction.insert("rate".into(), mib(settings.rate));
+    compaction.insert("idle".into(), settings.idle.into());
+    let text = config.to_string();
+    // The next start must not fail because of a wrong setting.
+    Config::parse(&text)?;
+    write(path, &text)
+}
+
+fn section<'a>(config: &'a mut toml::Table, name: &str) -> anyhow::Result<&'a mut toml::Table> {
+    let section = config
+        .entry(name)
+        .or_insert_with(|| toml::Table::new().into());
+    section
+        .as_table_mut()
+        .with_context(|| format!("{name} is not a section"))
+}
+
+pub(crate) fn write_default(path: &Path) -> anyhow::Result<()> {
+    write(path, DEFAULT)
+}
+
+/// Replaces a file as a whole, so that a crash leaves the old or the new one.
+fn write(path: &Path, text: &str) -> anyhow::Result<()> {
+    let new = path.with_extension("toml.new");
+    let write = || {
+        let mut file = File::create(&new)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&new, path)?;
+        path.parent()
+            .map_or(Ok(()), |dir| File::open(dir)?.sync_all())
+    };
+    write().with_context(|| format!("cannot write {}", path.display()))
+}
+
 /// The only user.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Credentials {
     pub(crate) access_key: String,

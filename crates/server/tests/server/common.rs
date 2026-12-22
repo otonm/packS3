@@ -34,6 +34,7 @@ impl Home {
         let config = format!(
             "data_dir = \"{}\"\n\
              listen = \"127.0.0.1:0\"\n\
+             web_listen = \"127.0.0.1:0\"\n\
              admin_port = 0\n\
              buckets = [\"pbs\"]\n\
              credentials_file = \"{}\"\n\
@@ -69,7 +70,10 @@ impl Home {
 
     /// What `init` printed after this label.
     pub(crate) fn printed(&self, label: &str) -> String {
-        let text = std::fs::read_to_string(self.path("init.txt")).unwrap();
+        // Nothing was printed if the first start created everything.
+        let Ok(text) = std::fs::read_to_string(self.path("init.txt")) else {
+            return String::new();
+        };
         let line = text.lines().find_map(|line| line.strip_prefix(label));
         line.unwrap().trim().to_owned()
     }
@@ -90,7 +94,9 @@ impl Home {
         let mut server = Server {
             child,
             address: String::new(),
+            web: String::new(),
             admin: String::new(),
+            log: log.clone(),
             fingerprint: self.printed("Fingerprint:"),
             client: S3Client {
                 access_key: self.printed("Access key:"),
@@ -100,29 +106,19 @@ impl Home {
                 announced_length: None,
             },
         };
-        for _ in 0..1000 {
-            let text = std::fs::read_to_string(&log).unwrap();
-            if let Some((_, rest)) = text.split_once("listening address=")
-                && let Some((line, _)) = rest.split_once('\n')
-            {
-                let (address, admin) = line.split_once(" admin=").unwrap();
-                address.clone_into(&mut server.address);
-                admin.clone_into(&mut server.admin);
-                return server;
-            }
-            assert!(server.child.try_wait().unwrap().is_none(), "{text}");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("did not start");
+        server.wait_until_started(1);
+        server
     }
 }
 
 pub(crate) struct Server {
     pub(crate) child: Child,
     pub(crate) address: String,
+    pub(crate) web: String,
     pub(crate) admin: String,
     pub(crate) client: S3Client,
-    fingerprint: String,
+    pub(crate) fingerprint: String,
+    log: PathBuf,
 }
 
 impl Drop for Server {
@@ -133,6 +129,26 @@ impl Drop for Server {
 }
 
 impl Server {
+    /// Waits until the program listens for the `count`th time.
+    pub(crate) fn wait_until_started(&mut self, count: usize) {
+        for _ in 0..1000 {
+            let text = std::fs::read_to_string(&self.log).unwrap();
+            if let Some(rest) = text.split("listening address=").nth(count)
+                && let Some((line, _)) = rest.split_once('\n')
+            {
+                let (address, line) = line.split_once(" web=").unwrap();
+                let (web, admin) = line.split_once(" admin=").unwrap();
+                address.clone_into(&mut self.address);
+                web.clone_into(&mut self.web);
+                admin.clone_into(&mut self.admin);
+                return;
+            }
+            assert!(self.child.try_wait().unwrap().is_none(), "{text}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("did not start");
+    }
+
     pub(crate) async fn connect(&self) -> Connection {
         let client = self.client.clone();
         let connection = Connection::open(&self.address, &self.fingerprint, client).await;
@@ -159,14 +175,18 @@ impl Server {
 
     /// A page of the admin endpoint.
     pub(crate) async fn admin(&self, path: &str) -> (StatusCode, String) {
-        let tcp = TcpStream::connect(&self.admin).await.unwrap();
-        let (mut sender, connection) = handshake(TokioIo::new(tcp)).await.unwrap();
-        tokio::spawn(connection);
         let request = Request::get(path).header("host", "localhost");
-        let request = request.body(Full::<Bytes>::default()).unwrap();
-        let reply = finish(sender.send_request(request).await.unwrap()).await;
-        let text = String::from_utf8(reply.unwrap().body.to_vec()).unwrap();
-        (StatusCode::OK, text)
+        plain_http(&self.admin, request.body(Full::default()).unwrap()).await
+    }
+
+    /// A request to the web page.
+    pub(crate) async fn web(
+        &self,
+        request: http::request::Builder,
+        body: &str,
+    ) -> (StatusCode, String) {
+        let body = Full::from(body.to_owned());
+        plain_http(&self.web, request.body(body).unwrap()).await
     }
 
     /// A value from `/proc/<pid>/<file>`.
@@ -176,6 +196,16 @@ impl Server {
         let value = value.unwrap().trim_start_matches(':').trim();
         value.trim_end_matches(" kB").parse().unwrap()
     }
+}
+
+async fn plain_http(address: &str, request: Request<Full<Bytes>>) -> (StatusCode, String) {
+    let tcp = TcpStream::connect(address).await.unwrap();
+    let (mut sender, connection) = handshake(TokioIo::new(tcp)).await.unwrap();
+    tokio::spawn(connection);
+    let reply = finish(sender.send_request(request).await.unwrap()).await;
+    let reply = reply.unwrap();
+    let text = String::from_utf8(reply.body.to_vec()).unwrap();
+    (reply.status, text)
 }
 
 /// The path of a chunk.

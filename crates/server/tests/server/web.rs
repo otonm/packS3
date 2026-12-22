@@ -1,0 +1,187 @@
+//! The web page: first start, statistics, settings, and who may use it.
+
+use crate::common::{Home, Server, chunk};
+use http::Request;
+use serde_json::{Value, json};
+
+async fn state(server: &Server) -> Value {
+    let request = Request::get("/api/state").header("host", "tower.local:9080");
+    let (status, text) = server.web(request, "").await;
+    assert_eq!(status, 200, "{text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+async fn save(server: &Server, settings: &Value) -> (u16, String) {
+    let request = Request::post("/api/settings")
+        .header("host", "tower.local:9080")
+        .header("origin", "http://tower.local:9080")
+        .header("content-type", "application/json");
+    let (status, text) = server.web(request, &settings.to_string()).await;
+    (status.as_u16(), text)
+}
+
+/// Fills in the keys that the page shows.
+async fn use_shown_keys(server: &mut Server) {
+    let state = state(server).await;
+    let text = |name: &str| state[name].as_str().unwrap().to_owned();
+    server.client.access_key = text("access_key");
+    server.client.secret_key = text("secret_key");
+    server.fingerprint = text("fingerprint");
+}
+
+#[tokio::test]
+async fn the_first_start_creates_everything() {
+    let home = Home::empty("");
+    let mut server = home.start();
+    use_shown_keys(&mut server).await;
+    let mut connection = server.connect().await;
+    let reply = connection.put(&chunk(1), "data").await.unwrap();
+    assert_eq!(reply.status, 200);
+    // Later starts keep it.
+    server.terminate();
+    assert!(server.wait().success());
+    let mut server = home.start();
+    use_shown_keys(&mut server).await;
+    let mut connection = server.connect().await;
+    assert_eq!(connection.get(&chunk(1)).await.body, "data");
+}
+
+#[tokio::test]
+async fn shows_what_is_stored() {
+    let home = Home::new("");
+    let server = home.start();
+    let mut connection = server.connect().await;
+    connection.put(&chunk(1), "12345").await.unwrap();
+    connection.put(&chunk(2), "123").await.unwrap();
+    connection.put("/pbs/ds/vm/100/x", "12").await.unwrap();
+    let state = state(&server).await;
+    assert_eq!(
+        state["port"],
+        server
+            .address
+            .rsplit_once(':')
+            .unwrap()
+            .1
+            .parse::<u16>()
+            .unwrap()
+    );
+    assert_eq!(state["read_only"], false);
+    assert!(state["free_bytes"].as_u64().unwrap() > 0);
+    let expected = json!([{
+        "name": "pbs", "objects": 3, "bytes": 10,
+        "datastores": [{"name": "ds", "chunks": 2, "bytes": 8}],
+    }]);
+    assert_eq!(state["usage"], expected);
+}
+
+#[tokio::test]
+async fn saving_settings_restarts_with_them() {
+    let home = Home::new("header_timeout = 20");
+    let mut server = home.start();
+    let mut connection = server.connect().await;
+    connection.put(&chunk(1), "data").await.unwrap();
+    let pid = server.pid();
+
+    let mut settings = state(&server).await["settings"].clone();
+    assert_eq!(settings["header_timeout"], 20);
+    assert_eq!(settings["upload_memory"], 128);
+    settings["buckets"] = json!(["pbs", "second"]);
+    settings["upload_memory"] = json!(32);
+    settings["compaction"] = json!(false);
+    assert_eq!(save(&server, &settings).await, (200, String::new()));
+    server.wait_until_started(2);
+
+    assert_eq!(server.pid(), pid);
+    assert_eq!(state(&server).await["settings"], settings);
+    let mut connection = server.connect().await;
+    assert_eq!(connection.get(&chunk(1)).await.body, "data");
+    let reply = connection.put("/second/file", "x").await.unwrap();
+    assert_eq!(reply.status, 200);
+    // What the page does not show is kept.
+    let text = std::fs::read_to_string(home.path("config.toml")).unwrap();
+    assert!(text.contains("admin_port = 0"), "{text}");
+    server.terminate();
+    assert!(server.wait().success());
+}
+
+#[tokio::test]
+async fn wrong_settings_change_nothing() {
+    let home = Home::new("");
+    let server = home.start();
+    let before = std::fs::read(home.path("config.toml")).unwrap();
+    let good = state(&server).await["settings"].clone();
+    for (name, value) in [
+        ("buckets", json!([])),
+        ("buckets", json!(["Not valid"])),
+        ("region", json!("")),
+        ("upload_memory", json!(0)),
+        ("connections", json!(0)),
+        ("idle", json!(-1)),
+        ("other", json!(1)),
+    ] {
+        let mut settings = good.clone();
+        settings[name] = value;
+        let (status, text) = save(&server, &settings).await;
+        assert_eq!(status, 400, "{name}: {text}");
+        assert!(!text.is_empty());
+    }
+    assert_eq!(std::fs::read(home.path("config.toml")).unwrap(), before);
+    assert_eq!(state(&server).await["settings"], good);
+}
+
+/// Without a login, a page on the internet must not reach this one through the user's browser.
+#[tokio::test]
+async fn other_websites_are_kept_out() {
+    let home = Home::new("");
+    let server = home.start();
+    let settings = state(&server).await["settings"].to_string();
+    for host in [
+        "192.168.1.5:9080",
+        "[fd00::1]:9080",
+        "tower",
+        "TOWER.local",
+        "nas.lan",
+    ] {
+        let request = Request::get("/api/state").header("host", host);
+        assert_eq!(server.web(request, "").await.0, 200, "{host}");
+    }
+    // A name that its owner can point at this machine.
+    for host in [
+        "evil.example.com",
+        "evil.example.com:9080",
+        "192.168.1.5.example.com",
+    ] {
+        for path in ["/", "/api/state"] {
+            let request = Request::get(path).header("host", host);
+            assert_eq!(server.web(request, "").await.0, 403, "{host}");
+        }
+    }
+    let post = || Request::post("/api/settings").header("host", "tower:9080");
+    let json = |request: http::request::Builder| request.header("content-type", "application/json");
+    for request in [
+        json(post().header("origin", "http://evil.example.com")),
+        json(post().header("origin", "null")),
+        json(post()),
+        post()
+            .header("origin", "http://tower:9080")
+            .header("content-type", "text/plain"),
+    ] {
+        assert_eq!(server.web(request, &settings).await.0, 403);
+    }
+    let large = json(post().header("origin", "http://tower:9080"));
+    assert_eq!(server.web(large, &" ".repeat(100_000)).await.0, 400);
+}
+
+#[tokio::test]
+async fn serves_the_page() {
+    let home = Home::new("");
+    let server = home.start();
+    let request = Request::get("/").header("host", "tower");
+    let (status, text) = server.web(request, "").await;
+    assert_eq!(status, 200);
+    assert!(text.starts_with("<!DOCTYPE html>"));
+    // Only what is shown on request comes with the keys.
+    assert!(!text.contains(&home.printed("Secret key:")));
+    let request = Request::get("/other").header("host", "tower");
+    assert_eq!(server.web(request, "").await.0, 404);
+}

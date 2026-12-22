@@ -1,0 +1,8 @@
+# Written at the first start. The settings on the web page are saved here.
+data_dir = "/data"
+listen = "0.0.0.0:9443"
+web_listen = "0.0.0.0:9080"
+buckets = ["pbs"]
+credentials_file = "/config/credentials.toml"
+tls_cert = "/config/cert.pem"
+tls_key = "/config/key.pem"
