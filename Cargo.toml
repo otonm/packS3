@@ -14,12 +14,22 @@ publish = false
 store = { path = "crates/store" }
 testkit = { path = "crates/testkit" }
 anyhow = "1"
+async-trait = "0.1"
 clap = { version = "4.6", features = ["derive"] }
 bytes = "1.12"
 crc32c = "0.6"
+futures = { version = "0.3", default-features = false, features = ["std"] }
+hmac = "0.13"
+http = "1.4"
+http-body = "1"
+http-body-util = "0.1"
+jiff = "0.2"
 parking_lot = "0.13"
 proptest = "1.12"
+s3s = "0.17"
+sha2 = "0.11"
 thiserror = "2"
+tokio = "1.55"
 tracing = "0.1"
 rustix = { version = "1.1", features = ["fs"] }
 tempfile = "3"
