@@ -16,7 +16,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
 pub(crate) fn program() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_pbs-s3d"))
+    Command::new(env!("CARGO_BIN_EXE_packs3"))
 }
 
 /// The directories and files of one installation.

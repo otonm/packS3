@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>packs3</Name>
+  <Repository>ghcr.io/otonm/packs3:latest</Repository>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>S3 server for the backups of Proxmox Backup Server and Home Assistant. Packs them into large files instead of creating many small ones. The first start creates everything. Then open the web page for the keys. The page has no login, so keep its port inside your network.</Overview>
+  <Category>Backup:</Category>
+  <WebUI>http://[IP]:[PORT:9080]/</WebUI>
+  <Project>https://github.com/otonm/packS3</Project>
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=1g --stop-timeout=60 --log-opt max-size=10m --log-opt max-file=3</ExtraParams>
+  <Config Name="Port" Target="9443" Default="9443" Mode="tcp" Description="HTTPS port for Proxmox Backup Server and Home Assistant" Type="Port" Display="always" Required="true" Mask="false">9443</Config>
+  <Config Name="Web page" Target="9080" Default="9080" Mode="tcp" Description="Keys, statistics and settings. No login." Type="Port" Display="always" Required="true" Mask="false">9080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/packs3" Mode="rw" Description="Share for the backups. Array only, without a cache pool. Must be empty at the first start." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/packs3</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/packs3" Mode="rw" Description="Settings, keys and certificate" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/packs3</Config>
+</Container>

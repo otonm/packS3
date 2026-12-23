@@ -155,23 +155,23 @@ async fn health_and_metrics() {
     assert_eq!(server.admin("/healthz").await.1, "ok\n");
     let metrics = server.admin("/metrics").await.1;
     for line in [
-        "pbs_s3d_requests_total{method=\"PUT\",status=\"200\"} 1",
-        "pbs_s3d_requests_total{method=\"PUT\",status=\"412\"} 1",
-        "pbs_s3d_objects 1",
-        "pbs_s3d_segments 1",
-        "pbs_s3d_batches_total 1",
-        "pbs_s3d_operations_total 1",
-        "pbs_s3d_damaged_reads_total 0",
-        "pbs_s3d_compactions_total 0",
-        "pbs_s3d_read_only 0",
+        "packs3_requests_total{method=\"PUT\",status=\"200\"} 1",
+        "packs3_requests_total{method=\"PUT\",status=\"412\"} 1",
+        "packs3_objects 1",
+        "packs3_segments 1",
+        "packs3_batches_total 1",
+        "packs3_operations_total 1",
+        "packs3_damaged_reads_total 0",
+        "packs3_compactions_total 0",
+        "packs3_read_only 0",
     ] {
         assert!(metrics.lines().any(|l| l == line), "{line}: {metrics}");
     }
     for name in [
-        "pbs_s3d_commit_seconds_total",
-        "pbs_s3d_sync_seconds_total",
-        "pbs_s3d_live_bytes",
-        "pbs_s3d_segment_bytes",
+        "packs3_commit_seconds_total",
+        "packs3_sync_seconds_total",
+        "packs3_live_bytes",
+        "packs3_segment_bytes",
     ] {
         assert!(metrics.contains(&format!("\n{name} ")), "{name}");
     }
@@ -195,7 +195,7 @@ async fn small_segments_are_merged_unless_switched_off() {
         let server = home.start();
         tokio::time::sleep(Duration::from_secs(3)).await;
         let metrics = server.admin("/metrics").await.1;
-        let line = format!("pbs_s3d_compactions_total {}", u8::from(enabled));
+        let line = format!("packs3_compactions_total {}", u8::from(enabled));
         assert!(metrics.lines().any(|l| l == line), "{line}: {metrics}");
         let segments = std::fs::read_dir(home.path("data/segments")).unwrap();
         assert_eq!(segments.count(), if enabled { 1 } else { 2 });

@@ -202,7 +202,7 @@ async fn a_new_certificate_is_valid_for_the_chosen_names() {
     let home = Home::new("");
     let mut server = home.start();
     let old = certificate(&server).await;
-    assert!(connects(&server, &old, "pbs-s3d").await);
+    assert!(connects(&server, &old, "packs3").await);
     assert!(!connects(&server, &old, "127.0.0.1").await);
     let before = state(&server).await;
     assert_eq!(before["certificate_fits"], false);
@@ -217,7 +217,7 @@ async fn a_new_certificate_is_valid_for_the_chosen_names() {
         assert!(connects(&server, &new, name).await, "{name}");
     }
     assert!(!connects(&server, &new, "127.0.0.2").await);
-    assert!(!connects(&server, &old, "pbs-s3d").await);
+    assert!(!connects(&server, &old, "packs3").await);
     let after = state(&server).await;
     assert_eq!(after["certificate_fits"], true);
     assert_ne!(after["fingerprint"], before["fingerprint"]);

@@ -53,7 +53,7 @@ async fn unknown_methods_are_counted_together() {
     }
     let metrics = server.admin("/metrics").await.1;
     assert!(!metrics.contains("METHOD"), "{metrics}");
-    let other = "pbs_s3d_requests_total{method=\"other\"";
+    let other = "packs3_requests_total{method=\"other\"";
     let other: Vec<_> = metrics.lines().filter(|l| l.starts_with(other)).collect();
     assert!(other.len() == 1 && other[0].ends_with(" 20"), "{metrics}");
 }

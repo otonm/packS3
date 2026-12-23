@@ -1,4 +1,4 @@
-//! Creates everything a new installation needs, at the first start or with `pbs-s3d init`.
+//! Creates everything a new installation needs, at the first start or with `packs3 init`.
 
 use crate::config::{self, Config, Credentials};
 use crate::say;
@@ -106,7 +106,7 @@ fn create_files(config: &Config) -> anyhow::Result<()> {
 
     let key = rcgen::KeyPair::generate()?;
     // PBS checks the fingerprint, not the name. The address is not known here.
-    let certificate = certificate(vec!["pbs-s3d".into()], &key)?;
+    let certificate = certificate(vec!["packs3".into()], &key)?;
     write_new(&config.tls_key, &key.serialize_pem(), 0o600)?;
     write_new(&config.tls_cert, &certificate, 0o644)?;
 

@@ -1,4 +1,4 @@
-//! `pbs-s3d`: an S3 server for Proxmox Backup Server.
+//! `packs3`: an S3 server for Proxmox Backup Server and Home Assistant.
 
 mod admin;
 mod config;
@@ -18,7 +18,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 #[derive(Parser)]
-#[command(name = "pbs-s3d", version, about)]
+#[command(name = "packs3", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

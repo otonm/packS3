@@ -1,4 +1,4 @@
-//! `pbs-s3d serve`: accepts connections and hands requests to the S3 layer.
+//! `packs3 serve`: accepts connections and hands requests to the S3 layer.
 
 use crate::admin::{self, Requests};
 use crate::config::{Config, Credentials, check_private};

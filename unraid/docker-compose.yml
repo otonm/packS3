@@ -1,13 +1,13 @@
 services:
-  pbs-s3d:
-    image: ghcr.io/otonm/pbs-s3d:latest
-    container_name: pbs-s3d
+  packs3:
+    image: ghcr.io/otonm/packs3:latest
+    container_name: packs3
     restart: unless-stopped
     stop_grace_period: 60s
     ports: ["9443:9443", "9080:9080"]
     volumes:
-      - /mnt/user/pbs-s3:/data
-      - /mnt/user/appdata/pbs-s3d:/config
+      - /mnt/user/packs3:/data
+      - /mnt/user/appdata/packs3:/config
     user: "99:100"
     read_only: true
     cap_drop: [ALL]

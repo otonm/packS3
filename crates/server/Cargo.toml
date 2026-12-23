@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [[bin]]
-name = "pbs-s3d"
+name = "packs3"
 path = "src/main.rs"
 
 [dependencies]

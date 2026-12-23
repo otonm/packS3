@@ -5,16 +5,16 @@ set -eu
 cd "$(dirname "$0")/.."
 docker=docker
 docker info >/dev/null 2>&1 || docker="sudo docker"
-$docker build -q -t pbs-s3d:latest . >/dev/null
-name=pbs-s3d-test-$$
+$docker build -q -t packs3:latest . >/dev/null
+name=packs3-test-$$
 data=$name-data config=$name-config
 helper=busybox:1.37
 trap '$docker rm -f $name >/dev/null 2>&1; $docker volume rm $data $config >/dev/null' EXIT
 $docker run --rm -v $data:/data -v $config:/config $helper chown 99:100 /data /config
-options=$(sed -n 's/.*<ExtraParams>\(.*\)<\/ExtraParams>.*/\1/p' unraid/pbs-s3d.xml)
+options=$(sed -n 's/.*<ExtraParams>\(.*\)<\/ExtraParams>.*/\1/p' unraid/packs3.xml)
 [ -n "$options" ]
 $docker run -d --name $name $options --health-interval 1s -p 127.0.0.1::9443 -p 127.0.0.1::9080 \
-    -v $data:/data -v $config:/config pbs-s3d >/dev/null
+    -v $data:/data -v $config:/config packs3 >/dev/null
 healthy() {
     for _ in $(seq 30); do
         state=$($docker inspect -f '{{.State.Health.Status}}' $name)
@@ -28,7 +28,7 @@ healthy
 echo "ok: the first start creates everything and is healthy"
 
 web=http://$($docker port $name 9080 | head -1)
-curl -sSf "$web/" | grep -q '<title>pbs-s3d</title>'
+curl -sSf "$web/" | grep -q '<title>packS3</title>'
 url=https://$($docker port $name 9443 | head -1)
 # Uses the key of this bucket.
 use() {
@@ -58,4 +58,4 @@ echo "ok: saving settings restarts the server inside the container"
 $docker stop $name >/dev/null
 [ "$($docker inspect -f '{{.State.ExitCode}}' $name)" = 0 ]
 echo "ok: stops cleanly"
-$docker run --rm $options -v $data:/data:ro -v $config:/config:ro pbs-s3d fsck --config /config/config.toml
+$docker run --rm $options -v $data:/data:ro -v $config:/config:ro packs3 fsck --config /config/config.toml

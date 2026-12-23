@@ -1,4 +1,4 @@
-//! The web page: keys for PBS, statistics and settings. There is no login.
+//! The web page: keys, certificate, statistics and settings. There is no login.
 
 use crate::config::{self, Config, Settings};
 use crate::init::{fingerprint, replace_certificate};

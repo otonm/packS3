@@ -85,14 +85,14 @@ fn reply<B>(
 
 fn metrics(reader: &Reader<RealFs>, requests: &Requests) -> String {
     let stats = reader.stats();
-    let mut out = String::from("# TYPE pbs_s3d_requests_total counter\n");
+    let mut out = String::from("# TYPE packs3_requests_total counter\n");
     for ((method, status), count) in &*requests.0.lock() {
         let labels = format!("method=\"{method}\",status=\"{status}\"");
         // Writing to a string cannot fail.
-        let _ = writeln!(out, "pbs_s3d_requests_total{{{labels}}} {count}");
+        let _ = writeln!(out, "packs3_requests_total{{{labels}}} {count}");
     }
     let mut add = |name: &str, kind: &str, value: &dyn std::fmt::Display| {
-        let _ = writeln!(out, "# TYPE pbs_s3d_{name} {kind}\npbs_s3d_{name} {value}");
+        let _ = writeln!(out, "# TYPE packs3_{name} {kind}\npacks3_{name} {value}");
     };
     let read_only = u8::from(reader.is_read_only());
     add("batches_total", "counter", &stats.batches);
