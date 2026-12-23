@@ -36,7 +36,7 @@ pub(crate) fn prepare(path: &Path) -> anyhow::Result<Config> {
     let config = Config::load(path)?;
     if is_new(&config, None)? {
         create(&config)?;
-        tracing::info!("first start: created an empty store and new keys, see the web page");
+        tracing::info!("first start: created an empty store, add buckets on the web page");
     }
     Ok(config)
 }
@@ -185,6 +185,8 @@ fn create_files(config: &Config) -> anyhow::Result<()> {
         created.with_context(|| format!("cannot create the folder {}", path.display()))?;
     }
 
+    // Also there without buckets, because a missing file means that a disk may be missing.
+    write_new(&config.credentials_file, "", 0o600)?;
     Credentials::default().complete(&config.credentials_file, &config.buckets)?;
 
     let key = rcgen::KeyPair::generate()?;

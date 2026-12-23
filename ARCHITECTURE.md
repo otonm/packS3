@@ -297,7 +297,9 @@ If a source cannot be read, the output is given up and that source is left alone
 | `ListObjectsV2` | Up to 1000 keys per page, no delimiter |
 | `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload` | Up to 10,000 parts of up to 256 MiB |
 
-Buckets exist because the configuration names them. No request creates or deletes one.
+Buckets exist because the configuration names them. No S3 request creates or deletes one.
+
+**Removing a bucket** on the web page deletes its data. Saving moves its name to `deleted_buckets` in `config.toml`. The restart then deletes its objects, unfinished uploads and key before anything listens, and clears the entry last, so a crash only repeats this. The page must name the buckets that it deletes, so an outdated page cannot delete one that it does not know. A bucket that is only missing from the file, for example because an older copy was restored, keeps its data and key. A bucket in `buckets` is never deleted.
 
 Some details that PBS depends on:
 
@@ -351,9 +353,9 @@ Changes to large objects hold a lock exclusively, and other changes share it. Ch
 
 ### Life of the process
 
-**First start.** If neither data nor keys exist, `serve` creates the store, a key for each bucket and a self-signed certificate valid for ten years. If only one of the two exists, it creates nothing, because a disk may be missing. The data directory itself is never created, for the same reason. If creating fails halfway, what was created is removed.
+**First start.** If neither data nor keys exist, `serve` creates the store and a self-signed certificate valid for ten years. There are no buckets until the user adds them on the web page, which also creates their keys. If only one of the two exists, it creates nothing, because a disk may be missing. The same applies if the data directory contains anything else. The error says what was found and what is missing. The data directory itself is never created, for the same reason. If creating fails halfway, what was created is removed.
 
-**Start.** Load settings and keys, add keys for new buckets, load the certificate, open the store, read the list of large objects, then listen on three ports. Nothing listens before the store is ready.
+**Start.** Load settings and keys, add keys for new buckets, load the certificate, open the store, read the list of large objects, delete the data of removed buckets, then listen on three ports. Nothing listens before the store is ready.
 
 **Stop.** On `SIGTERM` or `SIGINT`, the server accepts no more connections and gives running requests 30 seconds. Then the committer finishes its queue and seals the current segment.
 
@@ -378,7 +380,7 @@ One HTML file without external resources, compiled into the program.
 | `GET /`, `GET /icon.svg` | The page and its icon |
 | `GET /api/state` | Keys, fingerprint, usage, status and settings as JSON |
 | `GET /cert.pem` | The certificate |
-| `POST /api/settings` | Saves settings, then restarts |
+| `POST /api/settings` | Saves settings, then restarts. Removed buckets have to be named in `delete`. |
 | `POST /api/certificate` | Creates a certificate for the given names, then restarts. The private key stays. |
 | `POST /api/key` | Gives the named bucket a new key, then restarts |
 
@@ -402,7 +404,9 @@ Settings are checked as a whole before they are saved, so a wrong value cannot p
 | `compaction.rate` | 40 MiB/s | yes |
 | `compaction.idle` | 60 s | yes |
 
-`buckets` can also be changed on the web page. A removed bucket keeps its data and its key, so adding it again restores access. A key that leaked has to be replaced on the web page.
+`buckets` can also be changed on the web page. It may be empty. Removing a bucket there deletes its data and key, see [The S3 layer](#7-the-s3-layer). The server keeps the names of buckets that it still has to delete in `deleted_buckets`.
+
+The log level is not in the file. `--log-level` or the variable `PACKS3_LOG_LEVEL` sets it, by default to `info`. With `debug`, the log also shows the settings, every request and connection errors.
 
 ## 9. Concurrency and limits
 
@@ -462,7 +466,7 @@ A read-only store still serves downloads and listings.
 - **TLS:** PBS checks the certificate's fingerprint. Home Assistant checks the certificate and address.
 - **Secrets on disk:** the server refuses to start if other users can read the keys or the private key.
 - **Logs** never contain secret keys. Messages about refused requests are limited to one per second, so nobody can fill the log.
-- **The web page has no login**, by design. Everybody in the network can read the keys. Two checks keep websites out:
+- **The web page has no login**, by design. Everybody in the network can read the keys and delete buckets. Two checks keep websites out:
   - It only answers when opened by IP address, a local name or a Tailscale name (`.ts.net`). This stops DNS rebinding.
   - Changes need an `Origin` that matches the host, and a JSON content type. This stops requests forged by other sites.
 - **Container:** user 99:100, read-only root filesystem, no capabilities, no privilege escalation, and limits on processes and memory.
@@ -481,6 +485,8 @@ The most important tool is `SimFs`, an in-memory filesystem in [`simfs.rs`](crat
 | [`protocol.rs`](crates/s3api/tests/protocol.rs), [`protocol/large.rs`](crates/s3api/tests/protocol/large.rs) | S3 as PBS and Home Assistant use it, with a signature implementation independent of the server's |
 | [`crates/server/tests/server`](crates/server/tests/server) | The finished program from outside, including `kill -9`, memory limits, secrets in logs and the web page |
 | [`unraid/test`](unraid/test) | The container image, started with the options of the Unraid template |
+
+These commands run in a container, see [AGENTS.md](AGENTS.md). `./unraid/test` is started directly and uses Docker itself.
 
 ```sh
 cargo test --workspace                              # everything except the image

@@ -71,12 +71,12 @@ input[type=number]{width:110px}
 <header><h1><img src="/icon.svg" alt="" width="40" height="40">packS3</h1><p id="status" role="status">Loading</p></header>
 <main hidden>
 <p class="alert" id="alert" role="alert" hidden></p>
-<section><h2>Connect</h2><div><div class="key"><label for="bucket">Bucket<small>Each has its own key</small></label><select id="bucket"></select></div><div id="keys"></div></div></section>
+<section><h2>Connect</h2><div><p id="no-buckets" hidden>There are no buckets yet. Add one for each client under Settings, and save. Its keys then appear here.</p><div class="key" id="choose"><label for="bucket">Bucket<small>Each has its own key</small></label><select id="bucket"></select></div><div id="keys"></div></div></section>
 <section><h2>Buckets</h2><div class="store"><div><div class="bar" id="bar" role="img"></div><div class="facts" id="facts"></div></div>
 <table><thead><tr><th>Bucket</th><th>Objects</th><th>Size</th></tr></thead><tbody id="usage"></tbody></table></div></section>
 <section><h2>Settings</h2><form id="form">
 <details><summary>Buckets and region <span id="sum-buckets"></span></summary>
-<div class="field"><label for="name">Buckets<small>Each gets its own key. Removing one hides its backups, but does not delete them</small></label><div><ul id="names"></ul><div class="in"><input type="text" id="name" placeholder="new-bucket" autocomplete="off"><button type="button" id="add">Add</button></div><p id="name-error" role="alert"></p></div></div>
+<div class="field"><label for="name">Buckets<small>Each gets its own key. Removing one deletes its backups for good</small></label><div><ul id="names"></ul><div class="in"><input type="text" id="name" placeholder="new-bucket" autocomplete="off"><button type="button" id="add">Add</button></div><p id="name-error" role="alert"></p></div></div>
 <div class="field"><label for="region">Region<small>Must be the same in PBS and Home Assistant</small></label><div class="in"><input type="text" id="region" required></div></div></details>
 <details><summary>Limits <span id="sum-limits"></span></summary>
 <div class="field"><label for="upload_memory">Memory for uploads<small>Further uploads wait when it is used up. The container has 1 GB in total.</small></label><div class="in"><input type="number" id="upload_memory" min="1" max="512" required>MiB</div></div>
@@ -100,7 +100,7 @@ input[type=number]{width:110px}
 const $ = id => document.getElementById(id);
 const NUMBERS = ["upload_memory", "download_memory", "connections", "header_timeout", "progress_timeout", "rate", "idle"];
 const COLOURS = ["#ff8c2f", "#e22828", "#b58900", "#8c5a3c", "#d9698f", "#7a7a7a"];
-let state, names;
+let state, names, removed;
 
 // Text from the server is only ever set as text, never as HTML.
 const el = (tag, props = {}, ...children) => {
@@ -139,6 +139,8 @@ function showBuckets() {
   const chosen = $("bucket").value;
   $("bucket").replaceChildren(...state.keys.map(key => el("option", {textContent: key.bucket})));
   if (state.keys.some(key => key.bucket === chosen)) $("bucket").value = chosen;
+  $("choose").hidden = !state.keys.length;
+  $("no-buckets").hidden = state.keys.length > 0;
   showKeys();
 }
 
@@ -146,7 +148,7 @@ function showKeys() {
   const key = state.keys.find(key => key.bucket === $("bucket").value);
   const rows = [["Address", location.hostname.replace(/^\[|\]$/g, "")], ["Port", String(state.port), "If you changed it in the container, use that one"],
     ["Endpoint URL", `https://${location.hostname}:${state.port}`, "For Home Assistant, instead of address and port"],
-    ["Access key", key.access_key], ["Secret key", key.secret_key], ["Fingerprint", state.fingerprint]];
+    ...(key ? [["Access key", key.access_key], ["Secret key", key.secret_key]] : []), ["Fingerprint", state.fingerprint]];
   $("keys").replaceChildren(...rows.map(([label, value, hint]) => {
     const secret = label === "Secret key", dots = "•".repeat(32);
     const shown = el("code", {textContent: secret ? dots : value}), buttons = el("span");
@@ -198,7 +200,7 @@ function showStorage() {
   };
   $("usage").replaceChildren(...buckets.flatMap((b, i) => {
     const first = [swatch(i), b.name];
-    if (!state.settings.buckets.includes(b.name)) first.push(el("small", {textContent: "Not in the settings, so it cannot be used"}));
+    if (!state.settings.buckets.includes(b.name)) first.push(el("small", {textContent: "Not in the settings, so it cannot be used. Add it to use it, or to delete it by removing it again"}));
     return [row("bucket", first, number(b.objects), size(b.bytes)), ...b.datastores.map(d => row("sub", [d.name], number(d.chunks), size(d.bytes)))];
   }), ...(state.unfinished ? [row("sub", ["Unfinished uploads"], "", size(state.unfinished))] : []), row("", [swatch(), "Deleted data and gaps"], "", size(dead)));
 }
@@ -215,7 +217,7 @@ function showState() {
 
 function summaries() {
   const value = id => $(id).value;
-  $("sum-buckets").textContent = `${names.join(", ")} in ${value("region")}`;
+  $("sum-buckets").textContent = `${names.join(", ") || "No buckets"} in ${value("region")}`;
   $("sum-limits").textContent = `${value("upload_memory")} MiB up, ${value("download_memory")} MiB down, ${value("connections")} connections`;
   $("sum-space").textContent = $("compaction").checked ? `On, up to ${value("rate")} MiB per second` : "Off";
 }
@@ -235,14 +237,15 @@ function changed() {
 
 function showNames() {
   $("names").replaceChildren(...names.map(name => {
-    const button = el("button", {type: "button", textContent: "Remove", ariaLabel: `Remove ${name}`, disabled: names.length < 2});
-    button.onclick = () => { names = names.filter(other => other !== name); showNames(); changed(); };
+    const button = el("button", {type: "button", textContent: "Remove", ariaLabel: `Remove ${name}`});
+    button.onclick = () => { names = names.filter(other => other !== name); removed.add(name); showNames(); changed(); };
     return el("li", {}, name, button);
   }));
 }
 
 function showSettings() {
   names = [...state.settings.buckets];
+  removed = new Set();
   const host = location.hostname.replace(/^\[|\]$/g, "");
   $("sum-cert").textContent = `${state.certificate_fits ? "Valid" : "Not valid"} for ${host}`;
   $("hosts").value = host;
@@ -251,6 +254,7 @@ function showSettings() {
   for (const id of NUMBERS) $(id).value = state.settings[id];
   $("name").value = $("name-error").textContent = "";
   showNames();
+  if (!names.length) $("name").closest("details").open = true;
   changed();
 }
 
@@ -261,6 +265,7 @@ function addName() {
   $("name-error").textContent = error;
   if (error) return;
   names.push(name);
+  removed.delete(name);
   $("name").value = "";
   showNames();
   changed();
@@ -323,12 +328,15 @@ async function save(event) {
   event.preventDefault();
   // A name that was typed but not added is meant to be added.
   if ($("name").value.trim()) { addName(); if ($("name-error").textContent) return; }
+  const gone = [...removed].filter(name => state.settings.buckets.includes(name));
+  const held = name => { const b = state.usage.find(b => b.name === name); return `${name}: ${b ? `${number(b.objects)} objects, ${size(b.bytes)}` : "empty"}`; };
+  if (gone.length && !confirm(`Delete these buckets and all backups in them?\n\n${gone.map(held).join("\n")}\n\nThis cannot be undone. Their keys stop working too.`)) return;
   const busy = on => { $("submit").disabled = $("discard").disabled = on; $("submit").textContent = on ? "Restarting" : "Save and restart"; };
   busy(true);
   $("error").textContent = "";
   const wanted = JSON.stringify(Object.entries(current()).sort());
   try {
-    await send("/api/settings", current());
+    await send("/api/settings", {...current(), delete: gone});
     await restarted(() => JSON.stringify(Object.entries(state.settings).sort()) === wanted);
   } catch (error) {
     $("error").textContent = error.message || "Saving failed.";

@@ -1,7 +1,7 @@
 //! `packs3 serve`: accepts connections and hands requests to the S3 layer.
 
 use crate::admin::{self, Requests};
-use crate::config::{Config, Credentials, check_private};
+use crate::config::{self, Config, Credentials, check_private};
 use crate::init;
 use crate::progress::{Connection, Polite, Upload};
 use crate::web::Web;
@@ -91,6 +91,12 @@ pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<En
         .max_blocking_threads(READERS)
         .enable_all()
         .build()?;
+    runtime.block_on(delete_removed(
+        &objects,
+        config_file,
+        config,
+        &mut credentials,
+    ));
     let result = runtime.block_on(accept(
         &server,
         &store,
@@ -134,6 +140,38 @@ struct Server {
     last_refusal: Mutex<Option<Instant>>,
     header_timeout: Duration,
     progress_timeout: Duration,
+}
+
+/// Deletes the data and keys of buckets that were removed on the web page. Nobody can use them
+/// any more. If this is interrupted, the next start continues.
+async fn delete_removed(
+    objects: &Arc<Objects<RealFs>>,
+    config_file: &Path,
+    config: &Config,
+    credentials: &mut Credentials,
+) {
+    let mut removed = config.deleted_buckets.clone();
+    // Whatever the file says, a bucket in use is never deleted.
+    removed.retain(|bucket| !config.buckets.contains(bucket));
+    if removed.is_empty() {
+        return;
+    }
+    for bucket in &removed {
+        tracing::info!(bucket, "deleting the data of a removed bucket");
+        if let Err(error) = objects.remove_bucket(bucket).await {
+            tracing::error!(bucket, %error, "cannot delete all data of a removed bucket, trying again at the next start");
+            return;
+        }
+    }
+    let saved = credentials
+        .remove(&config.credentials_file, &removed)
+        .and_then(|()| config::clear_deleted(config_file));
+    if let Err(error) = saved {
+        tracing::error!(
+            error = format!("{error:#}"),
+            "the data of removed buckets is deleted, but this could not be noted, trying again at the next start"
+        );
+    }
 }
 
 /// Serves until a signal arrives and running requests are finished.

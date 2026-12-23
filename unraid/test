@@ -36,19 +36,27 @@ use() {
     key=$(echo "$key" | sed 's/.*"access_key":"\([^"]*\)".*"secret_key":"\([^"]*\)".*/\1:\2/')
     curl="curl -sSkf --aws-sigv4 aws:amz:us-west-1:s3 --user $key"
 }
-use pbs
+# Replaces the list of buckets, and waits until the last one can be used.
+buckets() {
+    settings=$(curl -sSf "$web/api/state" | sed 's/.*"settings":\({[^}]*}\).*/\1/; s/"buckets":\[[^]]*\]/"buckets":['"$1"']/')
+    curl -sSf -H "Origin: $web" -H 'Content-Type: application/json' -d "$settings" "$web/api/settings"
+    for _ in $(seq 30); do use "$2" 2>/dev/null && put "$2/hello" 2>/dev/null && return; sleep 1; done
+    echo "bucket $2 cannot be used"
+    exit 1
+}
 hash=$(printf hello | sha256sum | cut -d' ' -f1)
 put() {
     $curl -X PUT -H "x-amz-content-sha256: $hash" -H 'Content-Type: application/octet-stream' \
         --data-binary hello "$url/$1"
 }
+curl -sSf "$web/api/state" | grep '"buckets":\[\]' >/dev/null
+echo "ok: the first start creates no buckets"
+buckets '"pbs"' pbs
 put pbs/store/hello
 [ "$($curl "$url/pbs/store/hello")" = hello ]
 echo "ok: stores and returns an object with the keys from the web page"
 
-settings=$(curl -sSf "$web/api/state" | sed 's/.*"settings":\({[^}]*}\).*/\1/; s/\["pbs"\]/["pbs","second"]/')
-curl -sSf -H "Origin: $web" -H 'Content-Type: application/json' -d "$settings" "$web/api/settings"
-for _ in $(seq 30); do use second 2>/dev/null && put second/hello 2>/dev/null && break; sleep 1; done
+buckets '"pbs","second"' second
 [ "$($curl "$url/second/hello")" = hello ]
 if $curl "$url/pbs/store/hello" >/dev/null 2>&1; then echo "a key opens another bucket"; exit 1; fi
 use pbs

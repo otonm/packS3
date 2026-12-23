@@ -4,6 +4,7 @@ use crate::common::{Home, Server, chunk, mode};
 use http::{Method, Request};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use testkit::Connection;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::crypto::ring;
@@ -57,6 +58,30 @@ async fn the_first_start_creates_everything() {
     use_shown_keys(&mut server, "pbs").await;
     let mut connection = server.connect().await;
     assert_eq!(connection.get(&chunk(1)).await.body, "data");
+}
+
+#[tokio::test]
+async fn starts_without_buckets() {
+    let home = Home::empty("");
+    let config = std::fs::read_to_string(home.path("config.toml")).unwrap();
+    let config = config.replace("[\"pbs\"]", "[]");
+    std::fs::write(home.path("config.toml"), config).unwrap();
+    let mut server = home.start();
+    assert_eq!(state(&server).await["keys"], json!([]));
+    assert_eq!(mode(&home.path("config/credentials.toml")), 0o600);
+    // Later starts too.
+    server.terminate();
+    assert!(server.wait().success());
+    let mut server = home.start();
+
+    let mut settings = state(&server).await["settings"].clone();
+    settings["buckets"] = json!(["pbs"]);
+    assert_eq!(save(&server, &settings).await, (200, String::new()));
+    server.wait_until_started(2);
+    use_shown_keys(&mut server, "pbs").await;
+    let mut connection = server.connect().await;
+    let reply = connection.put(&chunk(1), "data").await.unwrap();
+    assert_eq!(reply.status, 200);
 }
 
 #[tokio::test]
@@ -132,19 +157,124 @@ async fn saving_settings_restarts_with_them() {
     assert!(server.wait().success());
 }
 
-#[tokio::test]
-async fn a_removed_bucket_keeps_its_key() {
-    let home = Home::new("");
+/// Uploads one part, and returns the upload's id and the part's entity tag.
+async fn upload_part(connection: &mut Connection, path: &str) -> (String, String) {
+    let reply = connection.send(Method::POST, path, &[("uploads", "")], &[], "".into());
+    let reply = reply.await.unwrap();
+    let text = std::str::from_utf8(&reply.body).unwrap();
+    let id = text.split("UploadId>").nth(1).unwrap();
+    let id = id.trim_end_matches("</").to_owned();
+    let query = [("partNumber", "1"), ("uploadId", id.as_str())];
+    let reply = connection.send(Method::PUT, path, &query, &[], "1234567".into());
+    let reply = reply.await.unwrap();
+    assert_eq!(reply.status, 200);
+    let etag = reply.headers["etag"].to_str().unwrap().to_owned();
+    (id, etag)
+}
+
+/// Two buckets, the first with an object of each kind and an unfinished upload.
+async fn with_two_buckets(home: &Home) -> Server {
     let mut server = home.start();
-    let keys = state(&server).await["keys"].clone();
     let mut settings = state(&server).await["settings"].clone();
-    for (n, buckets) in [json!(["other"]), json!(["pbs"])].into_iter().enumerate() {
-        settings["buckets"] = buckets;
-        assert_eq!(save(&server, &settings).await.0, 200);
-        server.wait_until_started(n + 2);
+    settings["buckets"] = json!(["pbs", "pbs2"]);
+    assert_eq!(save(&server, &settings).await.0, 200);
+    server.wait_until_started(2);
+    let mut connection = server.connect().await;
+    for n in 1..=3 {
+        let reply = connection.put(&chunk(n), "data").await.unwrap();
+        assert_eq!(reply.status, 200);
     }
-    assert_eq!(state(&server).await["keys"], keys);
+    let (id, etag) = upload_part(&mut connection, "/pbs/large").await;
+    let list = format!(
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{etag}</ETag></Part>\
+         </CompleteMultipartUpload>"
+    );
+    let query = [("uploadId", id.as_str())];
+    let reply = connection.send(Method::POST, "/pbs/large", &query, &[], list.into());
+    assert_eq!(reply.await.unwrap().status, 200);
+    upload_part(&mut connection, "/pbs/unfinished").await;
+    use_shown_keys(&mut server, "pbs2").await;
+    let mut connection = server.connect().await;
+    let reply = connection.put("/pbs2/file", "x").await.unwrap();
+    assert_eq!(reply.status, 200);
+    let state = state(&server).await;
+    assert_eq!(state["usage"].as_array().unwrap().len(), 2);
+    assert_eq!(state["usage"][0]["objects"], 4);
+    assert_eq!(state["unfinished"], 7);
+    server
+}
+
+fn only_the_second_is_left(state: &Value) {
+    let left = json!([{"name": "pbs2", "objects": 1, "bytes": 1, "datastores": []}]);
+    assert_eq!(state["usage"], left);
+    assert_eq!(state["unfinished"], 0);
+}
+
+#[tokio::test]
+async fn removing_a_bucket_deletes_its_data_and_key() {
+    let home = Home::new("");
+    let mut server = with_two_buckets(&home).await;
+    let before = state(&server).await;
+    let mut settings = before["settings"].clone();
+    settings["buckets"] = json!(["pbs2"]);
+    // An outdated page does not know what it would delete.
+    for delete in [json!([]), json!(["pbs2"]), json!(["pbs", "other"])] {
+        settings["delete"] = delete;
+        assert_eq!(save(&server, &settings).await.0, 400);
+    }
+    assert_eq!(state(&server).await["usage"], before["usage"]);
+    settings["delete"] = json!(["pbs"]);
+    assert_eq!(save(&server, &settings).await, (200, String::new()));
+    server.wait_until_started(3);
+    only_the_second_is_left(&state(&server).await);
+    let config = std::fs::read_to_string(home.path("config.toml")).unwrap();
+    assert!(!config.contains("deleted_buckets"), "{config}");
+    let mut connection = server.connect().await;
+    assert_eq!(connection.get("/pbs2/file").await.body, "x");
+
+    // Added again, it is a new one.
+    settings["buckets"] = json!(["pbs", "pbs2"]);
+    settings["delete"] = json!([]);
+    assert_eq!(save(&server, &settings).await.0, 200);
+    server.wait_until_started(4);
+    let after = state(&server).await;
+    assert_ne!(after["keys"][0], before["keys"][0]);
+    assert_eq!(after["keys"][1], before["keys"][1]);
+    only_the_second_is_left(&after);
     assert_eq!(mode(&home.path("config/credentials.toml")), 0o600);
+}
+
+#[tokio::test]
+async fn only_buckets_removed_on_the_page_are_deleted() {
+    let home = Home::new("");
+    let mut server = with_two_buckets(&home).await;
+    let usage = state(&server).await["usage"].clone();
+    let file = home.path("config.toml");
+    let config = std::fs::read_to_string(&file).unwrap();
+    let both = "buckets = [\"pbs\", \"pbs2\"]\n";
+    assert!(config.contains(both), "{config}");
+    for (lines, deleted) in [
+        // Taken out by hand, or by restoring an older file.
+        ("buckets = [\"pbs2\"]\n", false),
+        // A bucket in use.
+        (
+            "buckets = [\"pbs\", \"pbs2\"]\ndeleted_buckets = [\"pbs\"]\n",
+            false,
+        ),
+        // The start after a crash.
+        ("buckets = [\"pbs2\"]\ndeleted_buckets = [\"pbs\"]\n", true),
+    ] {
+        server.terminate();
+        assert!(server.wait().success());
+        std::fs::write(&file, config.replace(both, lines)).unwrap();
+        server = home.start();
+        let state = state(&server).await;
+        if deleted {
+            only_the_second_is_left(&state);
+        } else {
+            assert_eq!(state["usage"], usage);
+        }
+    }
 }
 
 #[tokio::test]
@@ -182,7 +312,6 @@ async fn wrong_settings_change_nothing() {
     let before = std::fs::read(home.path("config.toml")).unwrap();
     let good = state(&server).await["settings"].clone();
     for (name, value) in [
-        ("buckets", json!([])),
         ("buckets", json!(["Not valid"])),
         ("region", json!("")),
         ("upload_memory", json!(0)),

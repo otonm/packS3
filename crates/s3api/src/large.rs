@@ -34,6 +34,8 @@ pub(crate) const MAX_PARTS: u32 = 10_000;
 /// Seconds after which an upload without new parts is given up.
 const ABANDONED: u64 = 24 * 60 * 60;
 const PAGE: usize = 1000;
+/// Objects of a removed bucket that are deleted at once.
+const REMOVED: usize = 50_000;
 
 /// A finished object.
 #[derive(Debug)]
@@ -423,6 +425,39 @@ impl<V: Vfs> Objects<V> {
             this.commit_delete(keys).await
         })
         .await
+    }
+
+    /// Deletes everything in a bucket. Nobody may use the bucket meanwhile.
+    ///
+    /// # Errors
+    /// If the store does not accept changes. A part may be deleted then.
+    pub async fn remove_bucket(self: &Arc<Self>, bucket: &str) -> S3Result<()> {
+        let key = |key: &str| ObjectKey::new(bucket, key).map_err(S3Error::internal_error);
+        // From the store and not from the map, because damaged lists of parts are not in the map.
+        let prefix = format!("large/{bucket}/");
+        let lists = self.hidden_entries(&prefix);
+        let large = lists
+            .iter()
+            .filter_map(|entry| entry.key.strip_prefix(&prefix));
+        self.delete(large.map(key).collect::<S3Result<_>>()?)
+            .await?;
+        loop {
+            let page = self.store.reader().list(bucket, "", "", REMOVED);
+            let keys = page.entries.iter().map(|entry| key(&entry.key));
+            self.delete(keys.collect::<S3Result<_>>()?).await?;
+            if !page.truncated {
+                break;
+            }
+        }
+        for upload in self.hidden_entries("upload/") {
+            let mut parts = upload.key.splitn(4, '/').skip(1);
+            if let (Some(id), Some(of), Some(name)) = (parts.next(), parts.next(), parts.next())
+                && of == bucket
+            {
+                self.abort_upload(key(name)?, id.to_owned()).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Removes uploads that were given up, and what a crash left behind. `now` is in Unix seconds.

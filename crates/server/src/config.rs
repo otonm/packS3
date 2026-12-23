@@ -33,6 +33,9 @@ pub(crate) struct Config {
     #[serde(default = "region")]
     pub(crate) region: String,
     pub(crate) buckets: Vec<String>,
+    /// Removed on the web page. Their data is deleted at the next start.
+    #[serde(default)]
+    pub(crate) deleted_buckets: Vec<String>,
     pub(crate) credentials_file: PathBuf,
     pub(crate) tls_cert: PathBuf,
     pub(crate) tls_key: PathBuf,
@@ -137,7 +140,6 @@ impl Config {
 
     fn parse(text: &str) -> anyhow::Result<Self> {
         let config: Self = toml::from_str(text)?;
-        ensure!(!config.buckets.is_empty(), "no buckets are configured");
         for bucket in &config.buckets {
             let valid = s3s::path::check_bucket_name(bucket);
             ensure!(valid, "{bucket:?} is not a valid bucket name");
@@ -163,6 +165,10 @@ impl Config {
 pub(crate) struct Settings {
     region: String,
     buckets: Vec<String>,
+    /// The buckets that this change removes, and whose data is deleted. Named separately, so that
+    /// an outdated page cannot delete a bucket that it does not know.
+    #[serde(default, skip_serializing)]
+    delete: Vec<String>,
     upload_memory: usize,
     download_memory: usize,
     connections: usize,
@@ -181,6 +187,7 @@ impl Settings {
         Self {
             region: config.region.clone(),
             buckets: config.buckets.clone(),
+            delete: Vec::new(),
             upload_memory: limits.upload_memory >> 20,
             download_memory: limits.download_memory >> 20,
             connections: limits.connections,
@@ -198,6 +205,18 @@ pub(crate) fn save(path: &Path, settings: &Settings) -> anyhow::Result<()> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     let mut config: toml::Table = text.parse()?;
+    let before = Config::parse(&text)?;
+    let is_kept = |name: &String| settings.buckets.contains(name);
+    let (_, removed): (Vec<_>, Vec<_>) = before.buckets.into_iter().partition(is_kept);
+    ensure!(
+        removed.iter().all(|name| settings.delete.contains(name))
+            && settings.delete.iter().all(|name| removed.contains(name)),
+        "the buckets were changed elsewhere in the meantime, nothing was saved: reload the page"
+    );
+    let mut deleted = [before.deleted_buckets, removed].concat();
+    // Added again before it was deleted.
+    deleted.retain(|name| !is_kept(name));
+    set_deleted(&mut config, deleted);
     let mib = |size: usize| toml::Value::from(format!("{size}MiB"));
     config.insert("region".into(), settings.region.clone().into());
     config.insert("buckets".into(), settings.buckets.clone().into());
@@ -216,6 +235,23 @@ pub(crate) fn save(path: &Path, settings: &Settings) -> anyhow::Result<()> {
     // The next start must not fail because of a wrong setting.
     Config::parse(&text)?;
     write(path, &text, 0o644)
+}
+
+fn set_deleted(config: &mut toml::Table, buckets: Vec<String>) {
+    if buckets.is_empty() {
+        config.remove("deleted_buckets");
+    } else {
+        config.insert("deleted_buckets".into(), buckets.into());
+    }
+}
+
+/// Notes that the data of removed buckets is deleted.
+pub(crate) fn clear_deleted(path: &Path) -> anyhow::Result<()> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let mut config: toml::Table = text.parse()?;
+    set_deleted(&mut config, Vec::new());
+    write(path, &config.to_string(), 0o644)
 }
 
 fn section<'a>(config: &'a mut toml::Table, name: &str) -> anyhow::Result<&'a mut toml::Table> {
@@ -255,7 +291,7 @@ pub(crate) struct Key {
     pub(crate) secret_key: SecretKey,
 }
 
-/// The keys by bucket, also of buckets that were removed.
+/// The keys by bucket. Buckets that were taken out of the file by hand keep theirs.
 #[derive(Clone, Default, Deserialize)]
 pub(crate) struct Credentials(BTreeMap<String, Key>);
 
@@ -285,6 +321,16 @@ impl Credentials {
         if self.0.len() == before {
             return Ok(());
         }
+        self.save(path)
+    }
+
+    /// Removes the keys of these buckets and saves the rest.
+    pub(crate) fn remove(&mut self, path: &Path, buckets: &[String]) -> anyhow::Result<()> {
+        self.0.retain(|bucket, _| !buckets.contains(bucket));
+        self.save(path)
+    }
+
+    fn save(&self, path: &Path) -> anyhow::Result<()> {
         let table = self.0.iter().map(|(bucket, key)| {
             let mut section = toml::Table::new();
             section.insert("access_key".into(), key.access_key.clone().into());

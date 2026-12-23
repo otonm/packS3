@@ -17,21 +17,19 @@ PBS stores backups as many small chunks. Most S3 servers create a file or more f
        https://raw.githubusercontent.com/otonm/packS3/main/unraid/packs3.xml
    ```
 
-   Then choose `packs3` under Docker > Add Container, check the ports and folders, and press Apply. The first start creates the settings, the keys and an empty store.
+   Then choose `packs3` under Docker > Add Container, check the ports and folders, and press Apply. If your share has another name, change "Data". The first start creates the settings, a certificate and an empty store.
 
    Without Unraid's templates, use [unraid/docker-compose.yml](unraid/docker-compose.yml) and give both folders to user 99, group 100.
 
-3. **Open the web page** at `http://<address of Unraid>:9080`. It shows the keys, what is stored, and the settings. Each bucket has its own key, which opens nothing else. The bucket `pbs` exists from the start.
+3. **Open the web page** at `http://<address of Unraid>:9080`. It shows the keys, what is stored, and the settings. Do this first, because it restarts the server, and a new certificate changes the fingerprint:
 
-   For Home Assistant, do these two things now, because both restart the server and the second one changes the fingerprint:
-
-   - Under "Buckets and region", add a bucket such as `homeassistant`, and save.
-   - Under "Certificate", create a certificate for the address of Unraid. Home Assistant checks the address, PBS only the fingerprint.
+   - Under "Buckets and region", add a bucket for each client, such as `pbs` and `homeassistant`, and save. There are none at the start. Each bucket has its own key, which opens nothing else.
+   - For Home Assistant: under "Certificate", create a certificate for the address of Unraid. Home Assistant checks the address, PBS only the fingerprint.
 
    > [!CAUTION]
-   > The page has no login. Everybody in your network can read the keys there and delete backups with them. Never make its port reachable from the internet.
+   > The page has no login. Everybody in your network can read the keys there and delete backups and buckets. Never make its port reachable from the internet.
 
-4. **Connect PBS** with the values that the web page shows for the bucket `pbs`. The local cache needs 64 to 128 GiB, best on a disk of its own.
+4. **Connect PBS** with the values that the web page shows for its bucket, here `pbs`. The local cache needs 64 to 128 GiB, best on a disk of its own.
 
    ```sh
    proxmox-backup-manager s3 endpoint create unraid --endpoint <address of Unraid> --port 9443 \
@@ -43,7 +41,7 @@ PBS stores backups as many small chunks. Most S3 servers create a file or more f
 5. **Connect Home Assistant** with the integration [S3 Compatible](https://github.com/PhantomPhoton/S3-Compatible).
 
    1. Download the certificate from the web page and copy it to Home Assistant as `/config/packs3.pem`.
-   2. Add the integration with the values that the web page shows for the new bucket: endpoint URL, access key and secret key. Region: `us-west-1`. Verify: `/config/packs3.pem`.
+   2. Add the integration with the values that the web page shows for its bucket: endpoint URL, access key and secret key. Region: `us-west-1`. Verify: `/config/packs3.pem`.
 
 If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache mode "Write back (unsafe)".
 
@@ -51,6 +49,7 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 
 - **Settings** are changed on the web page. Saving restarts the server and interrupts running backups. Open the page by IP address, by a local name such as `tower.local`, or by its Tailscale name (`.ts.net`). Other names are refused, so that websites cannot get at the keys.
 - **Update:** pull the new image and recreate the container. Older versions have tags such as `sha-1a2b3c4`.
+- **Remove a bucket** on the web page to delete it with all its backups and its key. This cannot be undone. Remove its datastore in PBS, or the integration in Home Assistant, too. The space comes back as described below.
 - **New key:** if a key may have leaked, press "Replace" next to it on the web page, then enter the new one in PBS or Home Assistant. The old one stops working at once.
 - **New certificate:** enter the new fingerprint in PBS and copy the new file to Home Assistant. Until then neither can connect.
 - **Free space** comes back after garbage collection in PBS, or after Home Assistant deletes a backup, and a minute without uploads. This needs 2 GiB of free space, so uploads are refused when less than 3 GiB are left. Uploads that stop halfway are removed after 24 hours.
@@ -70,8 +69,8 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 - **"the store is now read-only":** writing failed, for example because the array is full. Restores still work. Fix the cause and restart.
 - **"must be empty at the first start":** the share already contains files, which the message lists. Move them away, also hidden ones, or choose an empty share.
 - **"of an earlier installation":** only the data or only the settings and keys were found. The message says what is missing. Nothing is created in this case, so that a missing disk is not mistaken for a new installation.
-- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid.
-- **Something else:** set "Log level" to `debug` in the container's settings, or `PACKS3_LOG_LEVEL=debug` with Docker Compose. The log then shows every request and connection error, but never secret keys. Set it back to `info` afterwards.
+- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid. Check first that "Data" is the path of your share: if a folder does not exist, Docker creates it for root.
+- **Something else:** set "Log level" to `debug` in the container's settings, or `PACKS3_LOG_LEVEL=debug` with Docker Compose. If the container is older than this setting, add a variable with the key `PACKS3_LOG_LEVEL`. The log then shows every request and connection error, but never secret keys. Set it back to `info` afterwards.
 - **Damaged chunks** are found by a verification in PBS and uploaded again with the next backup that contains them. A damaged backup of Home Assistant cannot be repaired: its download stops early. Delete it and make a new one.
 - **The container is killed for using too much memory:** the server keeps up to 100 bytes in memory for each chunk. From about 5 million chunks, very roughly 10 TB, raise `--memory` under Extra Parameters, or `mem_limit` with Docker Compose.
 
@@ -79,7 +78,7 @@ This is not a second copy of your backups. If Unraid is a VM on the Proxmox host
 
 ## Development
 
-`cargo test --workspace` runs the tests, `./unraid/test` builds and tests the image.
+Building and testing needs only Docker. [AGENTS.md](AGENTS.md) has the command for the tests, `./unraid/test` builds and tests the image, and [ARCHITECTURE.md](ARCHITECTURE.md) describes how it works.
 
 ## License
 
