@@ -14,7 +14,7 @@ pub(crate) fn store(error: StoreError) -> S3Error {
         StoreError::Damaged | StoreError::Io(_) => S3ErrorCode::InternalError,
     };
     if code == S3ErrorCode::InternalError {
-        tracing::error!(%error, "request failed");
+        tracing::error!(%error, "a request failed because of damaged data or a disk error");
     }
     S3Error::with_source(code, Box::new(error))
 }

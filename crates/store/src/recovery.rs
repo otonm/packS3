@@ -65,7 +65,11 @@ pub(crate) fn numbered_files(
         if let Some(number) = segment::number(&name, extension) {
             numbers.push(number);
         } else {
-            tracing::warn!(dir, ?name, "ignoring a file that does not belong here");
+            tracing::warn!(
+                dir,
+                ?name,
+                "ignoring a file in the data folder that is not part of the store"
+            );
         }
     }
     numbers.sort_unstable();
@@ -134,7 +138,10 @@ impl<V: Vfs> Engine<V> {
             if !options.accept_missing {
                 return Err(OpenError::MissingSegments(missing));
             }
-            tracing::error!(?missing, "giving up missing segments");
+            tracing::error!(
+                ?missing,
+                "giving up missing segments for good: verify the datastore in PBS, and make a new backup in Home Assistant"
+            );
             log.retired.extend(missing);
         }
 
@@ -156,7 +163,7 @@ impl<V: Vfs> Engine<V> {
         // says that these ids are in use, or a crash would make segments look missing.
         let names = engine.shared.vfs.sync_dir(Path::new(segment::DIR));
         if let Err(error) = names.and_then(|()| engine.rotate_log()) {
-            tracing::error!(%error, "cannot write to the store");
+            tracing::error!(%error, "cannot write to the data folder at startup");
             engine
                 .shared
                 .make_read_only("the delete log could not be written at startup");
@@ -297,9 +304,9 @@ impl<V: Vfs> Engine<V> {
             let body = match self.shared.read_record(key, loc) {
                 Ok((body, _)) => body,
                 Err(error) => {
-                    tracing::error!(segment = found.segment, %error, "cannot read the last batch");
+                    tracing::error!(segment = found.segment, %error, "cannot read the objects that were written last");
                     self.shared
-                        .make_read_only("the last batch could not be read");
+                        .make_read_only("the objects that were written last could not be read");
                     return self.index_as_found(newest.values());
                 }
             };
@@ -314,11 +321,14 @@ impl<V: Vfs> Engine<V> {
                 mtime: found.record.mtime,
             });
         }
-        tracing::info!(records = plan.writes.len(), "writing the last batch again");
+        tracing::info!(
+            records = plan.writes.len(),
+            "writing the last objects again, because they may not be safely on the disk"
+        );
         if let Err(error) = self.execute(&plan) {
-            tracing::error!(%error, "cannot write the last batch again");
+            tracing::error!(%error, "cannot write the last objects again");
             self.shared
-                .make_read_only("the last batch could not be written again");
+                .make_read_only("the objects that were written last could not be written again");
             self.index_as_found(newest.values())?;
         }
         Ok(())
@@ -362,7 +372,7 @@ impl<V: Vfs> Engine<V> {
         match sealed {
             Ok(size) => info.size = size,
             Err(error) => {
-                tracing::warn!(segment = unsealed.segment, %error, "cannot add a footer");
+                tracing::warn!(segment = unsealed.segment, %error, "cannot complete this segment: the next start has to read all of it again");
             }
         }
     }

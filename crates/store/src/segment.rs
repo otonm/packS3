@@ -138,11 +138,16 @@ pub(crate) fn load(
     let damaged = incomplete || all_durable;
     if damaged {
         let (areas, unreadable) = (report.damaged_areas, report.unreadable_blocks);
-        tracing::error!(segment = id, areas, unreadable, "this segment is damaged");
+        tracing::error!(
+            segment = id,
+            areas,
+            unreadable,
+            "this segment is damaged: some objects may be lost. Verify the datastore in PBS, and make a new backup in Home Assistant"
+        );
     } else if report.torn_tail {
         tracing::info!(
             segment = id,
-            "the last write to this segment was interrupted"
+            "the last write to this segment was interrupted, which is normal after a crash"
         );
     }
     if report.records.is_empty() && !damaged {
@@ -163,7 +168,11 @@ pub(crate) fn load(
             loaded.uncertain.push(found.record);
         } else {
             let key = found.record.key.key();
-            tracing::warn!(segment = id, key, "dropped an incomplete record");
+            tracing::warn!(
+                segment = id,
+                key,
+                "left out an object that was not written completely (normal after a crash, otherwise damage)"
+            );
             loaded.dropped.push(found.record);
         }
     }

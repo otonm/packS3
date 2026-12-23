@@ -67,7 +67,9 @@ impl<V: Vfs> Store<V> {
         if let Some(committer) = self.committer.lock().take()
             && committer.join().is_err()
         {
-            tracing::error!("the committer thread failed");
+            tracing::error!(
+                "the thread that writes to the store crashed: uploads that were not confirmed are lost"
+            );
         }
     }
 }

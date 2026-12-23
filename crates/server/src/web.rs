@@ -76,7 +76,9 @@ impl Web {
         objects: Arc<Objects<RealFs>>,
     ) -> anyhow::Result<Self> {
         let cert = CertificateDer::from_pem_file(&config.tls_cert);
-        let cert = cert.with_context(|| config.tls_cert.display().to_string())?;
+        let cert = cert.with_context(|| {
+            format!("cannot read the certificate {}", config.tls_cert.display())
+        })?;
         Ok(Self {
             config_file,
             credentials_file: config.credentials_file.clone(),
@@ -124,7 +126,7 @@ impl Web {
 
     async fn reply(self: Arc<Self>, request: Request<Incoming>) -> Response<Full<Bytes>> {
         if !is_local(request.headers()) {
-            let text = "Open this page with the IP address of the server.\n";
+            let text = "Open this page with the IP address, the local name or the Tailscale name of the server.\n";
             return answer(StatusCode::FORBIDDEN, "text/plain", text);
         }
         match (request.method(), request.uri().path()) {
@@ -133,14 +135,20 @@ impl Web {
             (&Method::GET, "/api/state") => {
                 // Counting takes some milliseconds if there are millions of chunks.
                 let host = host_name(request.headers());
-                match tokio::task::spawn_blocking(move || self.state(&host)).await {
-                    Ok(state) => answer(StatusCode::OK, "application/json", state),
-                    Err(_) => answer(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", ""),
+                let state = tokio::task::spawn_blocking(move || self.state(&host)).await;
+                if let Ok(state) = state {
+                    answer(StatusCode::OK, "application/json", state)
+                } else {
+                    let text = "Reading the statistics failed. Look at the container's log.\n";
+                    answer(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", text)
                 }
             }
             (&Method::GET, "/cert.pem") => match std::fs::read(&self.tls.0) {
                 Ok(pem) => answer(StatusCode::OK, "application/x-pem-file", pem),
-                Err(_) => answer(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", ""),
+                Err(error) => {
+                    let text = format!("The certificate cannot be read: {error}\n");
+                    answer(StatusCode::INTERNAL_SERVER_ERROR, "text/plain", text)
+                }
             },
             (&Method::POST, "/api/settings") => {
                 let save = |settings: Settings| config::save(&self.config_file, &settings);
@@ -213,7 +221,11 @@ impl Web {
         change: impl FnOnce(T) -> anyhow::Result<()>,
     ) -> Response<Full<Bytes>> {
         if !is_own_page(request.headers()) {
-            return answer(StatusCode::FORBIDDEN, "text/plain", "refused\n");
+            return answer(
+                StatusCode::FORBIDDEN,
+                "text/plain",
+                "Refused, because this did not come from the server's own page. Reload the page and try again.\n",
+            );
         }
         let refuse = |why: String| answer(StatusCode::BAD_REQUEST, "text/plain", why);
         let body = match Limited::new(request.into_body(), MAX_BODY).collect().await {

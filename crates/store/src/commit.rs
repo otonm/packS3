@@ -320,9 +320,17 @@ impl<V: Vfs> Engine<V> {
         if low != self.low_on_space {
             self.low_on_space = low;
             if low {
-                tracing::error!(free, reserve, "not enough free space, refusing uploads");
+                let (free_mib, needed_mib) = (free >> 20, reserve >> 20);
+                tracing::error!(
+                    free_mib,
+                    needed_mib,
+                    "not enough free space, refusing uploads until there is more: restores and deleting still work"
+                );
             } else {
-                tracing::info!(free, "enough free space again, accepting uploads");
+                tracing::info!(
+                    free_mib = free >> 20,
+                    "enough free space again, accepting uploads"
+                );
             }
         }
         low
@@ -432,7 +440,9 @@ impl<V: Vfs> Engine<V> {
         match self.try_write_records(writes) {
             // Unraid may place a new file on a disk that still has space.
             Err(e) if e.kind() == io::ErrorKind::StorageFull && !self.shared.is_read_only() => {
-                tracing::warn!("no space left for this segment, trying a new one");
+                tracing::warn!(
+                    "no space left on the disk of this segment, trying a new one, which may be placed on another disk"
+                );
                 self.try_write_records(writes)
             }
             result => result,
@@ -495,7 +505,7 @@ impl<V: Vfs> Engine<V> {
             stats.sync_time = stats.sync_time.saturating_add(start.elapsed());
         }
         if let Err(error) = written {
-            tracing::error!(segment = active.id, %error, "write failed, abandoning the segment");
+            tracing::error!(segment = active.id, %error, "writing to this segment failed, nothing more is written to it");
             self.abandon(active.id, &records);
             return Err(error);
         }
@@ -561,7 +571,7 @@ impl<V: Vfs> Engine<V> {
         let file = match segment::create(&self.shared.vfs, &header) {
             Ok(file) => file,
             Err(error) => {
-                tracing::error!(segment = id, %error, "cannot create a segment");
+                tracing::error!(segment = id, %error, "cannot create a new segment file");
                 if self.append_log(&[Entry::Retire { segment: id }]).is_ok() {
                     self.retired.insert(id);
                     self.unlinks.push(id);
@@ -602,7 +612,7 @@ impl<V: Vfs> Engine<V> {
             match sealed {
                 Ok(size) => info.size = size,
                 Err(error) => {
-                    tracing::warn!(segment = active.id, %error, "cannot seal the segment");
+                    tracing::warn!(segment = active.id, %error, "cannot complete this segment: the next start has to read all of it");
                 }
             }
         }
@@ -651,7 +661,7 @@ impl<V: Vfs> Engine<V> {
                 Ok(()) => return Ok(()),
                 Err(error) => {
                     let generation = log.generation;
-                    tracing::error!(generation, %error, "cannot write to the delete log");
+                    tracing::error!(generation, %error, "cannot write to the delete log, trying a new file");
                 }
             }
         }
@@ -784,7 +794,7 @@ pub(crate) fn padding(end: u64, unit: u64) -> &'static [u8] {
 fn unlink(vfs: &impl Vfs, path: &Path) {
     match vfs.unlink(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!(path = %path.display(), %error, "cannot remove a file");
+            tracing::warn!(path = %path.display(), %error, "cannot remove a file that is not needed any more, trying again at the next start");
         }
         _ => {}
     }
@@ -792,6 +802,6 @@ fn unlink(vfs: &impl Vfs, path: &Path) {
 
 fn sync_dir(vfs: &impl Vfs, dir: &str) {
     if let Err(error) = vfs.sync_dir(Path::new(dir)) {
-        tracing::warn!(dir, %error, "cannot sync a directory");
+        tracing::warn!(dir, %error, "cannot make sure that the changes in this folder are on the disk");
     }
 }

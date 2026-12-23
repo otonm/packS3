@@ -114,13 +114,18 @@ fn metrics(reader: &Reader<RealFs>, requests: &Requests) -> String {
 /// Fails unless a server on this machine says that it works.
 pub(crate) fn healthcheck(port: u16) -> anyhow::Result<()> {
     let address = (Ipv4Addr::LOCALHOST, port).into();
-    let mut stream = std::net::TcpStream::connect_timeout(&address, TIMEOUT)
-        .with_context(|| format!("nothing answers on {address}"))?;
+    let mut stream =
+        std::net::TcpStream::connect_timeout(&address, TIMEOUT).with_context(|| {
+            format!("no server answers on {address}: it is not running or still starting")
+        })?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
     let mut reply = String::new();
     stream.read_to_string(&mut reply)?;
     let last = reply.lines().last().unwrap_or_default();
-    ensure!(reply.starts_with("HTTP/1.1 200 "), "{last}");
+    ensure!(
+        reply.starts_with("HTTP/1.1 200 "),
+        "the server is running, but reports: {last}"
+    );
     Ok(())
 }

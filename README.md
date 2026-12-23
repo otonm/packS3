@@ -68,7 +68,10 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 - **"not enough free space, refusing uploads":** less than 3 GiB are left on the share. Restores and deleting still work. Delete old backups and run garbage collection in PBS, or add space. Uploads then work again without a restart.
 - **"the store was written by a newer version":** use the newer image again. The data is fine.
 - **"the store is now read-only":** writing failed, for example because the array is full. Restores still work. Fix the cause and restart.
-- **"config.toml is missing" or "No such file" for the keys:** data and settings do not belong together, or one of the two folders is not there. Nothing is created in this case, so that no disk is mistaken for a new one.
+- **"must be empty at the first start":** the share already contains files, which the message lists. Move them away, also hidden ones, or choose an empty share.
+- **"of an earlier installation":** only the data or only the settings and keys were found. The message says what is missing. Nothing is created in this case, so that a missing disk is not mistaken for a new installation.
+- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid.
+- **Something else:** set "Log level" to `debug` in the container's settings, or `PACKS3_LOG_LEVEL=debug` with Docker Compose. The log then shows every request and connection error, but never secret keys. Set it back to `info` afterwards.
 - **Damaged chunks** are found by a verification in PBS and uploaded again with the next backup that contains them. A damaged backup of Home Assistant cannot be repaired: its download stops early. Delete it and make a new one.
 - **The container is killed for using too much memory:** the server keeps up to 100 bytes in memory for each chunk. From about 5 million chunks, very roughly 10 TB, raise `--memory` under Extra Parameters, or `mem_limit` with Docker Compose.
 

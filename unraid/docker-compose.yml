@@ -8,6 +8,8 @@ services:
     volumes:
       - /mnt/user/packs3:/data
       - /mnt/user/appdata/packs3:/config
+    environment:
+      PACKS3_LOG_LEVEL: info # debug to find the cause of a problem
     user: "99:100"
     read_only: true
     cap_drop: [ALL]

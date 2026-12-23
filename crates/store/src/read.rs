@@ -93,7 +93,10 @@ impl<V: Vfs> Shared<V> {
 
     pub(crate) fn make_read_only(&self, why: &str) {
         if !self.read_only.swap(true, Ordering::AcqRel) {
-            tracing::error!(why, "the store is now read-only");
+            tracing::error!(
+                why,
+                "the store is now read-only: uploads and deleting are refused, restores still work. Fix the cause and restart"
+            );
         }
     }
 
@@ -193,7 +196,12 @@ impl<V: Vfs> Reader<V> {
             if !intact {
                 self.shared.damaged_reads.fetch_add(1, Ordering::Relaxed);
                 let (segment, offset) = (found.loc.segment, found.loc.offset);
-                tracing::error!(key = key.key(), segment, offset, "stored object is damaged");
+                tracing::error!(
+                    key = key.key(),
+                    segment,
+                    offset,
+                    "a stored object is damaged: verify the datastore in PBS, or make a new backup in Home Assistant"
+                );
                 if key.chunk_ref().is_none() {
                     return Err(StoreError::Damaged);
                 }

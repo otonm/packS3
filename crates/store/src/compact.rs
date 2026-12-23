@@ -47,7 +47,7 @@ impl<V: Vfs> Engine<V> {
             Some(compaction) => self.copy_record(compaction),
         };
         let copied = result.unwrap_or_else(|error| {
-            tracing::error!(%error, "compaction failed");
+            tracing::error!(%error, "taking back space from old segments failed, no backups are affected");
             None
         });
         if copied.is_none() {

@@ -9,6 +9,7 @@ mod web;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use tracing::level_filters::LevelFilter;
@@ -40,7 +41,7 @@ enum Command {
         #[arg(long)]
         accept_missing_segments: bool,
         /// off, error, warn, info, debug or trace.
-        #[arg(long, default_value_t = LevelFilter::INFO)]
+        #[arg(long, env = "PACKS3_LOG_LEVEL", default_value_t = LevelFilter::INFO)]
         log_level: LevelFilter,
     },
     /// Read everything in a store that is not in use, and list what is damaged. Changes nothing.
@@ -68,7 +69,7 @@ fn main() -> anyhow::Result<()> {
             log_level,
         } => {
             start_logging(log_level);
-            match serve::run(&config, accept_missing_segments)? {
+            match serve::run(&config, accept_missing_segments).map_err(explain)? {
                 serve::End::Stop => Ok(()),
                 serve::End::Restart => restart(),
             }
@@ -78,6 +79,23 @@ fn main() -> anyhow::Result<()> {
             let config = config.map(|path| config::Config::load(&path)).transpose()?;
             admin::healthcheck(config.map_or(port, |config| config.admin_port))
         }
+    }
+}
+
+/// Says who needs access if a file or folder cannot be used.
+fn explain(error: anyhow::Error) -> anyhow::Error {
+    let denied = error.chain().any(|cause| {
+        let cause = cause.downcast_ref::<std::io::Error>();
+        cause.is_some_and(|cause| cause.kind() == std::io::ErrorKind::PermissionDenied)
+    });
+    match std::fs::metadata("/proc/self") {
+        Ok(process) if denied => error.context(format!(
+            "access denied: this program runs as user {}:{}, which must be able to read and write \
+             the data and config folders and everything in them",
+            process.uid(),
+            process.gid()
+        )),
+        _ => error,
     }
 }
 
@@ -104,7 +122,10 @@ fn fsck(config: &config::Config) -> anyhow::Result<()> {
         },
     )?;
     say(&format!("{objects} objects, {problems} problems"));
-    anyhow::ensure!(problems == 0, "the store is damaged");
+    anyhow::ensure!(
+        problems == 0,
+        "the store is damaged, see the {problems} problems above"
+    );
     Ok(())
 }
 

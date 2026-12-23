@@ -15,4 +15,5 @@
   <Config Name="Web page" Target="9080" Default="9080" Mode="tcp" Description="Keys, statistics and settings. No login." Type="Port" Display="always" Required="true" Mask="false">9080</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/packs3" Mode="rw" Description="Share for the backups. Array only, without a cache pool. Must be empty at the first start." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/packs3</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/packs3" Mode="rw" Description="Settings, keys and certificate" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/packs3</Config>
+  <Config Name="Log level" Target="PACKS3_LOG_LEVEL" Default="info|debug" Mode="" Description="Choose debug to find the cause of a problem. The container's log then shows every request and connection error." Type="Variable" Display="always" Required="true" Mask="false">info</Config>
 </Container>

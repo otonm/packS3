@@ -2,14 +2,15 @@
 
 use crate::config::{self, Config, Credentials};
 use crate::say;
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use rustix::rand::{GetRandomFlags, getrandom};
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{RealFs, Vfs, create_store};
 use tokio_rustls::rustls::pki_types::pem::PemObject;
@@ -17,6 +18,8 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 
 /// Most names in a certificate.
 const MAX_NAMES: usize = 32;
+/// Most names listed in a message.
+const MAX_SHOWN: usize = 5;
 const DIRS: [&str; 2] = ["segments", "deletes"];
 const ONE_DAY: Duration = Duration::from_hours(24);
 const TEN_YEARS: Duration = Duration::from_hours(24 * 3652);
@@ -25,29 +28,101 @@ const TEN_YEARS: Duration = Duration::from_hours(24 * 3652);
 pub(crate) fn prepare(path: &Path) -> anyhow::Result<Config> {
     let found = path
         .try_exists()
-        .with_context(|| path.display().to_string())?;
+        .with_context(|| format!("cannot access {}", path.display()))?;
     if !found {
-        ensure!(
-            is_new(&Config::new()?)?,
-            "{} is missing, but there are keys or data of an earlier installation",
-            path.display()
-        );
+        is_new(&Config::new()?, Some(path))?;
         config::write_default(path)?;
     }
     let config = Config::load(path)?;
-    if is_new(&config)? {
+    if is_new(&config, None)? {
         create(&config)?;
         tracing::info!("first start: created an empty store and new keys, see the web page");
     }
     Ok(config)
 }
 
-/// Whether there are neither data nor keys. If only one of them is missing, a disk may be too.
-fn is_new(config: &Config) -> anyhow::Result<bool> {
-    let data = &config.data_dir;
-    let mut entries = std::fs::read_dir(data).with_context(|| data.display().to_string())?;
+/// Whether there are neither data nor keys. Fails if only a part is there, because a disk may be
+/// missing then. `no_config` is the configuration file if that is missing.
+fn is_new(config: &Config, no_config: Option<&Path>) -> anyhow::Result<bool> {
+    let data = config.data_dir.display();
+    let found = names(&config.data_dir)?;
     let keys = [&config.credentials_file, &config.tls_cert, &config.tls_key];
-    Ok(entries.next().is_none() && !keys.iter().any(|path| path.exists()))
+    let (keys, mut missing): (Vec<&Path>, Vec<&Path>) = keys
+        .map(PathBuf::as_path)
+        .iter()
+        .partition(|path| path.exists());
+    missing.extend(no_config);
+    let is_store = found
+        .iter()
+        .any(|name| name == "STORE" || DIRS.iter().any(|dir| name == dir));
+
+    if !is_store && !keys.is_empty() {
+        bail!(
+            "found the keys of an earlier installation ({}), but no store: the data folder {data} \
+             has no STORE file and contains {}. Nothing was changed.\n\
+             - If you have backups: the array may not be started, a disk may be missing, or the \
+             container's \"Data\" path is wrong. Correct that and start again.\n\
+             - For a new installation: move these key files away, and empty the data folder.",
+            list(keys.iter().map(|path| path.display())),
+            contents(&found),
+        );
+    }
+    if !is_store && !found.is_empty() {
+        bail!(
+            "the data folder {data} must be empty at the first start, but it contains {}. \
+             Nothing was changed.\n\
+             Move these files away (hidden files count too), or choose an empty folder as the \
+             container's \"Data\" path. Then start again.",
+            contents(&found),
+        );
+    }
+    if is_store && !missing.is_empty() {
+        bail!(
+            "the data folder {data} contains a store of an earlier installation, but its settings \
+             or keys are missing: {}. Nothing was changed.\n\
+             - To keep the backups: check the container's \"Config\" path, or restore these files \
+             from a copy. Then start again.\n\
+             - For a new installation: choose an empty folder as the \"Data\" path.",
+            list(missing.iter().map(|path| path.display())),
+        );
+    }
+    Ok(!is_store)
+}
+
+/// What a folder contains, in order. A missing folder is not created, because it can mean that
+/// the array is not mounted.
+fn names(dir: &Path) -> anyhow::Result<Vec<OsString>> {
+    let read = || {
+        let entries = std::fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name()));
+        entries.collect::<std::io::Result<Vec<_>>>()
+    };
+    let mut names = read().with_context(|| format!("cannot read the folder {}", dir.display()))?;
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// The first few names, quoted because they can contain anything.
+fn contents(names: &[OsString]) -> String {
+    if names.is_empty() {
+        return "nothing".into();
+    }
+    let shown = list(
+        names
+            .iter()
+            .take(MAX_SHOWN)
+            .map(|name| format!("{:?}", name.to_string_lossy())),
+    );
+    match names.len().saturating_sub(MAX_SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+fn list(items: impl Iterator<Item = impl ToString>) -> String {
+    items
+        .map(|item| item.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) fn run(config: &Config) -> anyhow::Result<()> {
@@ -73,11 +148,19 @@ pub(crate) fn fingerprint(certificate: &[u8]) -> String {
 fn create(config: &Config) -> anyhow::Result<()> {
     // Everything is checked before anything is written.
     let data = &config.data_dir;
-    // A missing directory is not created, because it can mean that the array is not mounted.
-    let mut entries = std::fs::read_dir(data).with_context(|| data.display().to_string())?;
-    ensure!(entries.next().is_none(), "{} is not empty", data.display());
+    let found = names(data)?;
+    ensure!(
+        found.is_empty(),
+        "the data folder {} must be empty, but it contains {}",
+        data.display(),
+        contents(&found)
+    );
     for path in [&config.credentials_file, &config.tls_cert, &config.tls_key] {
-        ensure!(!path.exists(), "{} exists already", path.display());
+        ensure!(
+            !path.exists(),
+            "{} exists already and is not replaced",
+            path.display()
+        );
     }
 
     let result = create_files(config);
@@ -99,7 +182,7 @@ fn create_files(config: &Config) -> anyhow::Result<()> {
     for name in DIRS {
         let path = data.join(name);
         let created = DirBuilder::new().mode(0o700).create(&path);
-        created.with_context(|| path.display().to_string())?;
+        created.with_context(|| format!("cannot create the folder {}", path.display()))?;
     }
 
     Credentials::default().complete(&config.credentials_file, &config.buckets)?;
@@ -123,8 +206,8 @@ fn certificate(names: Vec<String>, key: &rcgen::KeyPair) -> anyhow::Result<Strin
     let now = SystemTime::now();
     // The clock of a client can be behind.
     let (start, end) = (now.checked_sub(ONE_DAY), now.checked_add(TEN_YEARS));
-    params.not_before = start.context("wrong clock")?.into();
-    params.not_after = end.context("wrong clock")?.into();
+    params.not_before = start.context("the system clock is wrong")?.into();
+    params.not_after = end.context("the system clock is wrong")?.into();
     Ok(params.self_signed(key)?.pem())
 }
 
@@ -142,7 +225,8 @@ pub(crate) fn replace_certificate(
         let valid = ServerName::try_from(name.as_str()).is_ok();
         ensure!(valid, "{name:?} is not a valid name or address");
     }
-    let key = std::fs::read_to_string(key).with_context(|| key.display().to_string())?;
+    let key = std::fs::read_to_string(key)
+        .with_context(|| format!("cannot read the private key {}", key.display()))?;
     let key = rcgen::KeyPair::from_pem(&key)?;
     config::write(cert, &certificate(names, &key)?, 0o644)
 }
@@ -154,7 +238,7 @@ fn write_new(path: &Path, text: &str, mode: u32) -> anyhow::Result<()> {
         file.write_all(text.as_bytes())?;
         file.sync_all()
     };
-    write().with_context(|| path.display().to_string())
+    write().with_context(|| format!("cannot write {}", path.display()))
 }
 
 pub(crate) fn random<const N: usize>() -> anyhow::Result<[u8; N]> {

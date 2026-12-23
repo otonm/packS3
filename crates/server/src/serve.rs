@@ -53,6 +53,7 @@ pub(crate) enum End {
 
 pub(crate) fn run(config_file: &Path, accept_missing: bool) -> anyhow::Result<End> {
     let config = &init::prepare(config_file)?;
+    tracing::debug!(version = env!("CARGO_PKG_VERSION"), ?config, "starting");
     let mut credentials = Credentials::load(&config.credentials_file)?;
     credentials.complete(&config.credentials_file, &config.buckets)?;
     let buckets = credentials.of(&config.buckets);
@@ -109,8 +110,10 @@ fn tls_config(config: &Config) -> anyhow::Result<ServerConfig> {
     let (cert, key) = (&config.tls_cert, &config.tls_key);
     check_private(key)?;
     let certs = CertificateDer::pem_file_iter(cert).and_then(Iterator::collect);
-    let certs: Vec<_> = certs.with_context(|| cert.display().to_string())?;
-    let key = PrivateKeyDer::from_pem_file(key).with_context(|| key.display().to_string())?;
+    let certs: Vec<_> =
+        certs.with_context(|| format!("cannot read the certificate {}", cert.display()))?;
+    let key = PrivateKeyDer::from_pem_file(key)
+        .with_context(|| format!("cannot read the private key {}", key.display()))?;
     #[allow(
         deprecated,
         reason = "only lacks post-quantum key exchange, and needs no C++ or CMake"
@@ -145,12 +148,15 @@ async fn accept(
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = TcpListener::bind(config.listen).await;
-    let listener = listener.with_context(|| config.listen.to_string())?;
+    let listener =
+        listener.with_context(|| format!("cannot open the S3 port {}", config.listen))?;
     let admin_address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.admin_port));
     let admin = TcpListener::bind(admin_address).await;
-    let admin = admin.with_context(|| admin_address.to_string())?;
+    let admin =
+        admin.with_context(|| format!("cannot open the health check port {admin_address}"))?;
     let web_listener = TcpListener::bind(config.web_listen).await;
-    let web_listener = web_listener.with_context(|| config.web_listen.to_string())?;
+    let web_listener = web_listener
+        .with_context(|| format!("cannot open the port of the web page {}", config.web_listen))?;
     let (address, admin_address) = (listener.local_addr()?, admin.local_addr()?);
     let web_address = web_listener.local_addr()?;
     tracing::info!(%address, web = %web_address, admin = %admin_address, "listening");
@@ -221,7 +227,7 @@ async fn accept(
         .await
         .is_err()
     {
-        tracing::warn!("some requests did not finish in time");
+        tracing::warn!("some requests did not finish in time and were interrupted");
     }
     Ok(end)
 }
@@ -239,12 +245,13 @@ impl Server {
         request: Request<Incoming>,
         peer: IpAddr,
     ) -> Result<HttpResponse, s3s::StdError> {
-        let method = request.method().clone();
+        let (method, path) = (request.method().clone(), request.uri().path().to_owned());
         let limit = self.progress_timeout;
         let request = request.map(|body| Body::http_body_unsync(Upload::new(body, limit)));
         let response = self.s3.call(request).await;
         let response = response.map_err(s3s::HttpError::into_std_error)?;
         self.requests.count(&method, response.status());
+        tracing::debug!(%peer, %method, path, status = response.status().as_u16(), "request");
         if response.status() == StatusCode::FORBIDDEN {
             self.log_refusal(peer);
         }
@@ -255,7 +262,7 @@ impl Server {
         let mut last = self.last_refusal.lock();
         if last.is_none_or(|last| last.elapsed() >= REFUSAL_INTERVAL) {
             *last = Some(Instant::now());
-            tracing::warn!(%peer, "refused a request with wrong or missing credentials");
+            tracing::warn!(%peer, "refused a request: the keys are wrong, missing or for another bucket, or the client's clock is wrong");
         }
     }
 }
@@ -266,7 +273,7 @@ async fn clean_up(objects: Arc<Objects<RealFs>>) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_secs());
         if let Err(error) = objects.clean_up(now).await {
-            tracing::warn!(%error, "cannot remove unfinished uploads");
+            tracing::warn!(%error, "cannot remove unfinished uploads, trying again in an hour");
         }
         sleep(CLEAN_UP).await;
     }

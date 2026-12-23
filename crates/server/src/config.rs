@@ -125,8 +125,9 @@ fn seconds<'de, D: Deserializer<'de>>(from: D) -> Result<Duration, D::Error> {
 
 impl Config {
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
-        Self::parse(&text).with_context(|| path.display().to_string())
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        Self::parse(&text).with_context(|| format!("the settings in {} are wrong", path.display()))
     }
 
     /// What a new installation starts with.
@@ -194,7 +195,8 @@ impl Settings {
 
 /// Changes the settings in the configuration file and keeps the rest. Comments are lost.
 pub(crate) fn save(path: &Path, settings: &Settings) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     let mut config: toml::Table = text.parse()?;
     let mib = |size: usize| toml::Value::from(format!("{size}MiB"));
     config.insert("region".into(), settings.region.clone().into());
@@ -260,11 +262,12 @@ pub(crate) struct Credentials(BTreeMap<String, Key>);
 impl Credentials {
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
         check_private(path)?;
-        let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
         // The parser's own message would quote the line with the secret.
         let Ok(credentials) = toml::from_str(&text) else {
             bail!(
-                "{} needs access_key and secret_key in a section for each bucket",
+                "{} is damaged: it needs a section for each bucket, with access_key and secret_key",
                 path.display()
             );
         };
@@ -321,11 +324,13 @@ fn new_key() -> anyhow::Result<Key> {
 
 /// Refuses a file with secrets that others can read.
 pub(crate) fn check_private(path: &Path) -> anyhow::Result<()> {
-    let metadata = std::fs::metadata(path).with_context(|| path.display().to_string())?;
+    let metadata =
+        std::fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
     let mode = metadata.permissions().mode() & 0o777;
     ensure!(
         mode | 0o700 == 0o700,
-        "{} can be read by others (mode {mode:04o}); set it to 0600",
+        "{0} contains secrets, but other users can read it (mode {mode:04o}). Set its mode to \
+         0600: chmod 600 {0}",
         path.display()
     );
     Ok(())

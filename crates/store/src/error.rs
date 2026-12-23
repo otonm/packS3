@@ -39,22 +39,30 @@ impl From<io::Error> for StoreError {
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
     /// The `STORE` file is missing.
-    #[error("no STORE file here: wrong directory, or the disk that holds it is missing")]
+    #[error(
+        "it has no STORE file: this is the wrong folder, or the disk that holds the file is missing"
+    )]
     NotAStore,
     /// The `STORE` file is damaged.
-    #[error("the STORE file is damaged")]
+    #[error("the STORE file, which identifies the store, is damaged")]
     DamagedIdentity,
     /// The store has a format that this version does not know.
-    #[error("the store was written by a newer version of this program")]
+    #[error(
+        "the store was written by a newer version of this program: use that version again, the data is fine"
+    )]
     NewerVersion,
     /// Another process uses the store.
-    #[error("another instance is using this store")]
+    #[error("another instance of this program is using the store: stop that one first")]
     Locked,
     /// Segments are gone although nothing removed them.
-    #[error("segments {0:?} are missing: a disk may be missing")]
+    #[error(
+        "segments are missing, probably because a disk is missing: bring it back and start again. If it is lost, see --accept-missing-segments. Missing numbers: {0:?}"
+    )]
     MissingSegments(Vec<u64>),
     /// No part of the delete log is readable, so nothing tells which segments should be here.
-    #[error("the delete log is missing or damaged: a disk may be missing")]
+    #[error(
+        "the delete log is missing or damaged, probably because a disk is missing: bring it back and start again. If it is lost, see --accept-missing-segments"
+    )]
     MissingLog,
     /// The segment's header is damaged or belongs to another store.
     #[error("the header of segment {0} is damaged or belongs to another store")]

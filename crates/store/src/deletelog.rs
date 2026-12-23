@@ -180,7 +180,11 @@ impl LogState {
             };
             if std::mem::take(&mut invalid) {
                 self.damaged = self.damaged.saturating_add(1);
-                tracing::error!(generation, offset, "part of the delete log is damaged");
+                tracing::error!(
+                    generation,
+                    offset,
+                    "part of the delete log is damaged: deleted objects may come back"
+                );
             }
             self.floor = self.floor.max(block.floor);
             self.sequence = self.sequence.max(block.sequence);
@@ -197,7 +201,10 @@ impl LogState {
         }
         if invalid {
             self.cut_off = true;
-            tracing::warn!(generation, "the end of the delete log is incomplete");
+            tracing::warn!(
+                generation,
+                "the end of the delete log is incomplete (normal after a crash, otherwise damage)"
+            );
         }
         Ok(())
     }

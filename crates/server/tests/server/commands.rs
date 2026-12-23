@@ -89,9 +89,22 @@ fn serve_refuses_unsafe_or_wrong_setups() {
     // Data without keys.
     let home = Home::empty("");
     std::fs::write(home.path("data/other"), "x").unwrap();
-    refused(&home, "credentials.toml");
+    refused(
+        &home,
+        "must be empty at the first start, but it contains \"other\"",
+    );
     assert_eq!(std::fs::read_dir(home.path("data")).unwrap().count(), 1);
     assert_eq!(std::fs::read_dir(home.path("config")).unwrap().count(), 0);
+    // A store without its keys.
+    let home = Home::new("");
+    std::fs::remove_file(home.path("config/credentials.toml")).unwrap();
+    refused(&home, "credentials.toml");
+    refused(&home, "settings or keys are missing");
+    // A folder with the wrong owner.
+    let home = Home::empty("");
+    let locked = std::fs::Permissions::from_mode(0o500);
+    std::fs::set_permissions(home.path("data"), locked).unwrap();
+    refused(&home, "access denied: this program runs as user");
     refused(&Home::empty("connections = 99999999999"), "connections");
 }
 
@@ -260,6 +273,21 @@ async fn no_disk_access_when_idle() {
     let before = io();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(io(), before);
+}
+
+/// The template of Unraid sets the variable.
+#[test]
+fn the_log_level_comes_from_the_environment() {
+    for (level, shown) in [("info", false), ("debug", true)] {
+        let home = Home::new("");
+        // The start fails after the first messages.
+        std::fs::remove_file(home.path("data/STORE")).unwrap();
+        let mut program = program();
+        program.env("PACKS3_LOG_LEVEL", level).arg("serve");
+        let output = program.arg("--config").arg(home.path("config.toml"));
+        let text = String::from_utf8(output.output().unwrap().stderr).unwrap();
+        assert_eq!(text.contains("DEBUG"), shown, "{text}");
+    }
 }
 
 #[tokio::test]

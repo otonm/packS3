@@ -172,7 +172,11 @@ impl<V: Vfs> Objects<V> {
                 let large = Arc::new(Large::new(contents, entry.mtime));
                 objects.large.get_mut().insert((bucket, key), large);
             } else {
-                tracing::error!(bucket, key, "the list of parts of this object is damaged");
+                tracing::error!(
+                    bucket,
+                    key,
+                    "the list of parts of this object is damaged, so it cannot be restored: delete it and make a new backup"
+                );
                 objects.unreadable = true;
             }
         }
@@ -237,7 +241,9 @@ impl<V: Vfs> Objects<V> {
     /// Removes what nobody can see any more. If that fails, [`Self::clean_up`] does it later.
     async fn discard(&self, keys: Vec<ObjectKey>) {
         if !keys.is_empty() && self.commit_delete(keys).await.is_err() {
-            tracing::warn!("cannot remove parts that are not needed any more");
+            tracing::warn!(
+                "cannot remove parts that are not needed any more, trying again within an hour"
+            );
         }
     }
 
@@ -425,7 +431,9 @@ impl<V: Vfs> Objects<V> {
     /// If the store does not accept changes.
     pub async fn clean_up(self: &Arc<Self>, now: u64) -> S3Result<()> {
         if self.unreadable {
-            tracing::warn!("parts are not cleaned up, because a list of parts is damaged");
+            tracing::warn!(
+                "unfinished uploads are not removed, because the list of parts of an object is damaged, see the error at the start"
+            );
             return Ok(());
         }
         let this = Arc::clone(self);
