@@ -2,7 +2,19 @@ name: ci
 on:
   push:
     branches: [main]
+    # Everything that the tests or the image depend on.
+    paths: &paths
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - Dockerfile
+      - .dockerignore
+      - unraid/test
+      - unraid/packs3.xml
+      - .github/workflows/ci.yml
   pull_request:
+    paths: *paths
 permissions:
   contents: read
 concurrency:

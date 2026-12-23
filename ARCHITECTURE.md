@@ -490,7 +490,7 @@ MODEL_CASES=200000 cargo test -p store --test model # the long version of the ra
 ## 13. Build and delivery
 
 - **Image:** the [`Dockerfile`](Dockerfile) builds a static program with musl. The final image contains nothing else.
-- **CI** ([`ci.yml`](.github/workflows/ci.yml)): runs all tests and the image test. On `main`, it publishes exactly the tested image to `ghcr.io/otonm/packs3`, tagged `latest` and `sha-<commit>`.
+- **CI** ([`ci.yml`](.github/workflows/ci.yml)): runs all tests and the image test. On `main`, it publishes exactly the tested image to `ghcr.io/otonm/packs3`, tagged `latest` and `sha-<commit>`. It only runs when something changed that the tests or the image depend on.
 - **Nightly** ([`nightly.yml`](.github/workflows/nightly.yml)): runs the random crash tests with 200,000 cases.
 - **Unraid:** [`packs3.xml`](unraid/packs3.xml) is the template, [`docker-compose.yml`](unraid/docker-compose.yml) the alternative.
 
