@@ -659,6 +659,21 @@ async fn unknown_buckets_and_operations_are_refused() {
 }
 
 #[tokio::test]
+async fn a_store_low_on_space_only_refuses_uploads() {
+    let s = Server::new();
+    s.put(&chunk(1), "data").await.expect(200);
+    s.fs.set_free_bytes((3 << 30) - 1);
+    let refused = s.put(&chunk(2), "data").await.expect(503);
+    assert_eq!(refused.code(), "ServiceUnavailable");
+    s.copy(&format!("pbs/{}", chunk(1)), "x").await.expect(503);
+    s.put_new(&chunk(1), "data").await.expect(412);
+    assert_eq!(s.get(&chunk(1)).await.expect(200).body, "data");
+    s.delete(&chunk(1)).await.expect(204);
+    s.fs.set_free_bytes(3 << 30);
+    s.put(&chunk(2), "data").await.expect(200);
+}
+
+#[tokio::test]
 async fn a_read_only_store_still_serves_objects() {
     let s = Server::new();
     s.put(&chunk(1), "data").await.expect(200);

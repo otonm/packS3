@@ -50,6 +50,9 @@ enum Command {
     },
     /// Ask a running server whether it works.
     Healthcheck {
+        /// Takes the port from this file.
+        #[arg(long, conflicts_with = "port")]
+        config: Option<PathBuf>,
         /// Its `admin_port`.
         #[arg(long, default_value_t = config::ADMIN_PORT)]
         port: u16,
@@ -71,7 +74,10 @@ fn main() -> anyhow::Result<()> {
             }
         }
         Command::Fsck { config } => fsck(&config::Config::load(&config)?),
-        Command::Healthcheck { port } => admin::healthcheck(port),
+        Command::Healthcheck { config, port } => {
+            let config = config.map(|path| config::Config::load(&path)).transpose()?;
+            admin::healthcheck(config.map_or(port, |config| config.admin_port))
+        }
     }
 }
 

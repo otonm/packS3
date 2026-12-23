@@ -44,6 +44,9 @@ pub(crate) fn open_identity<V: Vfs>(vfs: &V) -> Result<(V::File, Uuid), OpenErro
         }
         read => read.map_err(error())?,
     }
+    if StoreId::is_newer(&block) {
+        return Err(OpenError::NewerVersion);
+    }
     let id = StoreId::decode(&block).ok_or(OpenError::DamagedIdentity)?;
     if !file.try_lock().map_err(error())? {
         return Err(OpenError::Locked);

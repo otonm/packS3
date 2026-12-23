@@ -200,7 +200,7 @@ request --> queue (256) --> batch --> plan --> write + fsync segment
 ```
 
 1. **Batch.** The committer takes the first operation and adds others that are already waiting, up to 64 operations or 32 MiB. It never waits for more. Under load, many uploads share one sync.
-2. **Plan.** Operations are evaluated strictly in order against the index and the earlier changes in the batch. This decides conditional uploads and finds the records that die.
+2. **Plan.** Operations are evaluated strictly in order against the index and the earlier changes in the batch. This decides conditional uploads and finds the records that die. If less than three segments' worth of space (3 GiB) is free, new objects are refused here.
 3. **Write records** at the end of the current segment, with one vectored write and one `fsync`. A new segment is started first if the batch would exceed 1 GiB or 65,536 records.
 4. **Write the delete log** if records died. It always comes second. After a crash in between, either version is right, because nothing was confirmed yet.
 5. **Update the index**, which makes the changes visible.
@@ -225,7 +225,7 @@ The engine accesses the disk only through the traits `Vfs` and `VfsFile`. `RealF
 
 `Engine::open` in [`recovery.rs`](crates/store/src/recovery.rs) does the following:
 
-1. **Read and lock `STORE`.** The lock (`flock`) keeps a second instance out.
+1. **Read and lock `STORE`.** The lock (`flock`) keeps a second instance out. If a newer version wrote the store, refuse to start and say so.
 2. **Read all delete logs.** If no block is valid, refuse to start.
 3. **Compare segments with the log.** If one is missing, refuse to start. `--accept-missing-segments` overrides this check and the previous one, and retires the missing segments for good.
 4. **Load segments** in groups of 8 threads and fill the index. Segments come in ascending order, so the later version of a key wins.
@@ -347,7 +347,7 @@ Changes to large objects hold a lock exclusively, and other changes share it. Ch
 | `packs3 serve` | Runs the server. This is the container's default. |
 | `packs3 init` | Creates a store, keys and certificate, and prints the keys. Needs an existing `config.toml`. |
 | `packs3 fsck` | Checks all data of a store that is not in use |
-| `packs3 healthcheck` | Asks a running server whether it works |
+| `packs3 healthcheck` | Asks a running server whether it works. `--config` tells it the port. |
 
 ### Life of the process
 
@@ -440,7 +440,8 @@ The rule is to never confirm what is not on disk, and to stop writing if the dis
 | Failure | Reaction |
 |---|---|
 | Writing or syncing a segment fails | The upload fails. The segment is abandoned and never written again, because a later successful sync proves nothing about lost data. Its new records are marked dead. |
-| No space left | One more try in a new segment, which Unraid may place on another disk |
+| Less than 3 GiB left | New objects are refused with 503. Deleting and compaction still work, so that the store can make room. |
+| No space left anyway | One more try in a new segment, which Unraid may place on another disk |
 | Three failed batches in a row | Read-only until the next start |
 | Writing the delete log fails | Start a new log file with the same entries. If that fails too, read-only. |
 | Sealing fails | Harmless: the next start scans the segment |
@@ -501,5 +502,4 @@ MODEL_CASES=200000 cargo test -p store --test model # the long version of the ra
 - **Large objects** are all looked at for every listing page. This is fine up to thousands of them.
 - **Retired segment ids are kept forever** in the delete log, 16 bytes each.
 - **Compaction needs quiet.** While uploads never pause for a minute, no space is freed except from segments that are completely dead.
-- **The health check assumes port 9000.** If `admin_port` is changed, the container's health command needs `--port`.
-- **The format has version 1 and no migration.** The program treats an unknown version like a damaged file.
+- **The format has version 1 and no migration.** A newer version is recognised by the `STORE` file, so every change to any format must raise the version there.

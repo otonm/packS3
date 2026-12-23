@@ -9,6 +9,9 @@ pub enum StoreError {
     /// Too many writes failed, or the array was full at startup. Reading still works.
     #[error("the store is read-only")]
     ReadOnly,
+    /// So little space is left that only deleting is possible.
+    #[error("not enough free space for new objects")]
+    NoSpace,
     /// The object is larger than a record can be.
     #[error("the object is too large")]
     TooLarge,
@@ -41,6 +44,9 @@ pub enum OpenError {
     /// The `STORE` file is damaged.
     #[error("the STORE file is damaged")]
     DamagedIdentity,
+    /// The store has a format that this version does not know.
+    #[error("the store was written by a newer version of this program")]
+    NewerVersion,
     /// Another process uses the store.
     #[error("another instance is using this store")]
     Locked,

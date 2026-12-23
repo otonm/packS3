@@ -6,9 +6,6 @@ A small S3 server for backups, made for Unraid. It stores the backups of [Proxmo
 
 PBS stores backups as many small chunks. Most S3 servers create a file or more for each of them, which slows an Unraid array down. packS3 appends everything to files of up to 1 GiB, and confirms an upload only when it is on the disk.
 
-> [!WARNING]
-> This is new software that has not yet run on Unraid with a real PBS or Home Assistant. Use it for additional backups and keep your existing ones.
-
 ## Install
 
 1. **Create a share** named `packs3` on the array, without a cache pool. Split level: split any directory. Minimum free space: at least 2 GiB.
@@ -55,7 +52,7 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 - **Settings** are changed on the web page. Saving restarts the server and interrupts running backups. Open the page by IP address or by a local name such as `tower.local`. Other names are refused, so that websites cannot get at the keys.
 - **Update:** pull the new image and recreate the container. Older versions have tags such as `sha-1a2b3c4`.
 - **New certificate:** enter the new fingerprint in PBS and copy the new file to Home Assistant. Until then neither can connect.
-- **Free space** comes back after garbage collection in PBS, or after Home Assistant deletes a backup, and a minute without uploads. This needs 2 GiB of free space. Uploads that stop halfway are removed after 24 hours.
+- **Free space** comes back after garbage collection in PBS, or after Home Assistant deletes a backup, and a minute without uploads. This needs 2 GiB of free space, so uploads are refused when less than 3 GiB are left. Uploads that stop halfway are removed after 24 hours.
 - **Check all data:** stop the server, then run the following. It changes nothing.
 
   ```sh
@@ -67,9 +64,12 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 
 - **Crash or power failure:** start the server again, and let Unraid's parity check finish.
 - **"segments are missing" or "the delete log is missing":** a disk is probably missing. Bring it back. If it is lost for good, start once with `serve --config /config/config.toml --accept-missing-segments`, then verify the datastore in PBS, and make a new backup in Home Assistant. **This is final:** the missing files are deleted if the disk ever returns.
+- **"not enough free space, refusing uploads":** less than 3 GiB are left on the share. Restores and deleting still work. Delete old backups and run garbage collection in PBS, or add space. Uploads then work again without a restart.
+- **"the store was written by a newer version":** use the newer image again. The data is fine.
 - **"the store is now read-only":** writing failed, for example because the array is full. Restores still work. Fix the cause and restart.
 - **"config.toml is missing" or "No such file" for the keys:** data and settings do not belong together, or one of the two folders is not there. Nothing is created in this case, so that no disk is mistaken for a new one.
 - **Damaged chunks** are found by a verification in PBS and uploaded again with the next backup that contains them. A damaged backup of Home Assistant cannot be repaired: its download stops early. Delete it and make a new one.
+- **The container is killed for using too much memory:** the server keeps up to 100 bytes in memory for each chunk. From about 5 million chunks, very roughly 10 TB, raise `--memory` under Extra Parameters, or `mem_limit` with Docker Compose.
 
 This is not a second copy of your backups. If Unraid is a VM on the Proxmox host that you back up, keep the backup of that VM somewhere else.
 

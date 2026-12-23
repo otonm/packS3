@@ -161,10 +161,34 @@ fn compaction_needs_free_space() {
     // It is tried again after the next change, not all the time.
     assert!(!engine.wants_compaction());
     fs.set_free_bytes(128 << 10);
-    put(&mut engine, &key("b"), b"");
+    delete(&mut engine, &key("b"));
     assert!(engine.wants_compaction());
     compact_all(&mut engine);
     assert_eq!(engine.reader().stats().compactions, 1);
+}
+
+#[test]
+fn a_store_low_on_space_can_make_room_again() {
+    let fs = new_store(1);
+    let mut engine = mostly_dead(&fs);
+    fs.set_free_bytes((192 << 10) - 1);
+    // More than the number of failures that make a store read-only.
+    for _ in 0..5 {
+        assert_eq!(put(&mut engine, &key("new"), b"x"), Done::Failed);
+    }
+    assert_eq!(get(&engine, &key("new")), None);
+    assert!(!engine.reader().is_read_only());
+    assert_eq!(delete(&mut engine, &key("new")), Done::Deleted);
+    compact_all(&mut engine);
+    assert_eq!(engine.reader().stats().compactions, 1);
+
+    fs.set_free_bytes(192 << 10);
+    assert_eq!(put(&mut engine, &key("new"), b"x"), Done::Stored);
+    // What exists already needs no space.
+    fs.set_free_bytes(0);
+    assert_eq!(put_new(&mut engine, &key("new"), b"x"), Done::Exists);
+    assert_eq!(delete(&mut engine, &key("new")), Done::Deleted);
+    assert_eq!(get(&engine, &key("new")), None);
 }
 
 #[test]

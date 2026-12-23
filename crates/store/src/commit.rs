@@ -171,6 +171,8 @@ pub(crate) struct Plan {
     pub(crate) dead: Vec<Dead>,
     /// The last change to each key: a write, or its removal.
     pub(crate) changes: HashMap<ObjectKey, Option<usize>>,
+    /// Whether new objects are refused. See [`Engine::is_low_on_space`].
+    pub(crate) low_on_space: bool,
 }
 
 /// Size of a record on disk, without the padding between batches.
@@ -216,6 +218,7 @@ pub struct Engine<V: Vfs> {
     pub(crate) log_sequence: u64,
     rotate_at: u64,
     failed_batches: u32,
+    low_on_space: bool,
     pub(crate) compaction: Option<Compaction<V::File>>,
     /// See [`Self::wants_compaction`].
     pub(crate) may_compact: bool,
@@ -239,6 +242,7 @@ impl<V: Vfs> Engine<V> {
             next_generation: 1,
             log_sequence: 0,
             failed_batches: 0,
+            low_on_space: false,
             compaction: None,
             may_compact: true,
             _identity: identity,
@@ -257,7 +261,11 @@ impl<V: Vfs> Engine<V> {
     pub fn apply_batch(&mut self, ops: Vec<Op>) {
         let start = Instant::now();
         let count = u64::try_from(ops.len()).unwrap_or(0);
-        let mut plan = Plan::default();
+        let has_puts = ops.iter().any(|op| matches!(op, Op::Put { .. }));
+        let mut plan = Plan {
+            low_on_space: has_puts && self.is_low_on_space(),
+            ..Plan::default()
+        };
         let mut replies: Vec<Reply<()>> = Vec::new();
         let mtime = u32::try_from(unix_time()).unwrap_or(u32::MAX);
         for op in ops {
@@ -302,6 +310,24 @@ impl<V: Vfs> Engine<V> {
         self.may_compact = true;
     }
 
+    /// Whether the rest of the space has to be kept for the delete log and for compaction, which
+    /// needs two segments. On a full disk, nothing could be deleted to make room again.
+    fn is_low_on_space(&mut self) -> bool {
+        let reserve = self.options.segment_bytes.saturating_mul(3);
+        // If the filesystem does not tell, writing will show whether there is space.
+        let free = self.shared.vfs.free_bytes().unwrap_or(u64::MAX);
+        let low = free < reserve;
+        if low != self.low_on_space {
+            self.low_on_space = low;
+            if low {
+                tracing::error!(free, reserve, "not enough free space, refusing uploads");
+            } else {
+                tracing::info!(free, "enough free space again, accepting uploads");
+            }
+        }
+        low
+    }
+
     /// Updates the numbers about segments.
     pub(crate) fn count_segments(&self) {
         let mut stats = self.shared.stats.lock();
@@ -328,6 +354,9 @@ impl<V: Vfs> Engine<V> {
             .map_or_else(|| self.shared.index.get(&key).is_some(), Option::is_some);
         if exists && mode == PutMode::IfAbsent {
             return Ok(PutOutcome::AlreadyExists);
+        }
+        if plan.low_on_space {
+            return Err(StoreError::NoSpace);
         }
         self.plan_removal(plan, &key);
         let crc = crc32c::crc32c(&body);

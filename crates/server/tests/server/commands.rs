@@ -149,6 +149,11 @@ async fn health_and_metrics() {
         command.output().unwrap().status.success()
     };
     assert!(healthy());
+    // The configuration names the port that the system chose.
+    let config = std::fs::read_to_string(home.path("config.toml")).unwrap();
+    let config = config.replace("admin_port = 0", &format!("admin_port = {port}"));
+    std::fs::write(home.path("config.toml"), config).unwrap();
+    assert!(home.run("healthcheck").status.success());
     let mut connection = server.connect().await;
     connection.put(&chunk(1), vec![1; 5000]).await.unwrap();
     connection.put(&chunk(1), vec![1; 5000]).await.unwrap();
@@ -178,6 +183,7 @@ async fn health_and_metrics() {
     server.terminate();
     server.wait();
     assert!(!healthy());
+    assert!(!home.run("healthcheck").status.success());
 }
 
 #[tokio::test]

@@ -121,12 +121,19 @@ fn seal_block(magic: [u8; 8], seed: Seed, fields: &[&[u8]]) -> Block {
     block
 }
 
-/// Checks a block from [`seal_block`] and returns a reader for its fields.
-fn open_block(block: &Block, magic: [u8; 8], seed: Seed) -> Option<Reader<'_>> {
+/// Checks a block from [`seal_block`] and returns its version and a reader for its fields.
+fn open_any_version(block: &Block, magic: [u8; 8], seed: Seed) -> Option<(u32, Reader<'_>)> {
     let mut r = Reader(block);
     let magic_ok = r.array()? == magic;
     let crc_ok = r.u32()? == crc32c::crc32c_append(seed.0, r.0);
-    (magic_ok && crc_ok && r.u32()? == VERSION).then_some(r)
+    let version = r.u32()?;
+    (magic_ok && crc_ok).then_some((version, r))
+}
+
+/// Like [`open_any_version`], for blocks of the version that this program writes.
+fn open_block(block: &Block, magic: [u8; 8], seed: Seed) -> Option<Reader<'_>> {
+    let (version, r) = open_any_version(block, magic, seed)?;
+    (version == VERSION).then_some(r)
 }
 
 impl Record {
@@ -211,6 +218,12 @@ impl StoreId {
             uuid: r.array()?,
             created: r.u64()?,
         })
+    }
+
+    /// Whether this is an intact `STORE` file of a later version. Every change to any of the
+    /// formats has to raise the version in this file, because it is the first one that is read.
+    pub(crate) fn is_newer(block: &Block) -> bool {
+        open_any_version(block, *STORE_MAGIC, Seed(0)).is_some_and(|(found, _)| found > VERSION)
     }
 }
 

@@ -213,6 +213,37 @@ fn identity_problems_are_told_apart() {
 }
 
 #[test]
+fn a_store_of_a_newer_version_is_not_called_damaged() {
+    let with_version = |version: u32, intact: bool| {
+        let mut block = vec![0; 4096];
+        let old = new_store(1).open_read(Path::new("STORE")).unwrap();
+        old.read_exact_at(&mut block, 0).unwrap();
+        block[12..16].copy_from_slice(&version.to_le_bytes());
+        let crc = crc32c::crc32c(&block[12..]) ^ u32::from(!intact);
+        block[8..12].copy_from_slice(&crc.to_le_bytes());
+        let fs = SimFs::new(&["", "segments", "deletes"], 1);
+        let file = fs.create_new(Path::new("STORE")).unwrap();
+        file.write_all_vectored_at(&[&block], 0).unwrap();
+        fs
+    };
+    // There is no delete log either, but the version comes first.
+    let newer = with_version(2, true);
+    assert!(matches!(try_open(&newer), Err(OpenError::NewerVersion)));
+    let checked = store::fsck(newer, &mut |_| {});
+    assert!(matches!(checked, Err(OpenError::NewerVersion)));
+    assert!(matches!(
+        try_open(&with_version(1, true)),
+        Err(OpenError::MissingLog)
+    ));
+    for damaged in [with_version(2, false), with_version(0, true)] {
+        assert!(matches!(
+            try_open(&damaged),
+            Err(OpenError::DamagedIdentity)
+        ));
+    }
+}
+
+#[test]
 fn refuses_a_segment_that_belongs_elsewhere() {
     let store = |uuid| {
         let dir = tempfile::tempdir().unwrap();

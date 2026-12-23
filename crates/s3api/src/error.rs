@@ -6,7 +6,9 @@ use store::StoreError;
 
 pub(crate) fn store(error: StoreError) -> S3Error {
     let code = match error {
-        StoreError::ReadOnly | StoreError::ShuttingDown => S3ErrorCode::ServiceUnavailable,
+        StoreError::ReadOnly | StoreError::NoSpace | StoreError::ShuttingDown => {
+            S3ErrorCode::ServiceUnavailable
+        }
         StoreError::Busy => S3ErrorCode::SlowDown,
         StoreError::TooLarge => S3ErrorCode::EntityTooLarge,
         StoreError::Damaged | StoreError::Io(_) => S3ErrorCode::InternalError,

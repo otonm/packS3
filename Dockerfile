@@ -18,6 +18,6 @@ COPY --from=build /packs3 /packs3
 # nobody:users on Unraid.
 USER 99:100
 EXPOSE 9443 9080
-HEALTHCHECK --interval=30s --timeout=6s --start-period=5m CMD ["/packs3", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=6s --start-period=5m CMD ["/packs3", "healthcheck", "--config", "/config/config.toml"]
 ENTRYPOINT ["/packs3"]
 CMD ["serve", "--config", "/config/config.toml"]
