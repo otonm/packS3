@@ -15,7 +15,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 FROM scratch
 LABEL org.opencontainers.image.source=https://github.com/otonm/packS3
 COPY --from=build /packs3 /packs3
-# nobody:users on Unraid.
+# nobody:users on Unraid. If the container is started as root, the program gives new folders to this
+# user and then goes on as this user.
+ENV PACKS3_USER=99:100
 USER 99:100
 EXPOSE 9443 9080
 HEALTHCHECK --interval=30s --timeout=6s --start-period=5m CMD ["/packs3", "healthcheck", "--config", "/config/config.toml"]

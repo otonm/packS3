@@ -19,7 +19,7 @@ PBS stores backups as many small chunks. Most S3 servers create a file or more f
 
    Then choose `packs3` under Docker > Add Container, check the ports and folders, and press Apply. If your share has another name, change "Data". The first start creates the settings, a certificate and an empty store.
 
-   Without Unraid's templates, use [unraid/docker-compose.yml](unraid/docker-compose.yml) and give both folders to user 99, group 100.
+   Without Unraid's templates, use [unraid/docker-compose.yml](unraid/docker-compose.yml).
 
 3. **Open the web page** at `http://<address of Unraid>:9080`. It shows the keys, what is stored, and the settings. Do this first, because it restarts the server, and a new certificate changes the fingerprint:
 
@@ -69,7 +69,7 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 - **"the store is now read-only":** writing failed, for example because the array is full. Restores still work. Fix the cause and restart.
 - **"must be empty at the first start":** the share already contains files, which the message lists. Move them away, also hidden ones, or choose an empty share.
 - **"of an earlier installation":** only the data or only the settings and keys were found. The message says what is missing. Nothing is created in this case, so that a missing disk is not mistaken for a new installation.
-- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid. Check first that "Data" is the path of your share: if a folder does not exist, Docker creates it for root.
+- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid. Check first that "Data" is the path of your share. New, empty folders that Docker created are given to that user by themselves. In a container from before this, set the Extra Parameters to those of the [template](unraid/packs3.xml).
 - **Something else:** set "Log level" to `debug` in the container's settings, or `PACKS3_LOG_LEVEL=debug` with Docker Compose. If the container is older than this setting, add a variable with the key `PACKS3_LOG_LEVEL`. The log then shows every request and connection error, but never secret keys. Set it back to `info` afterwards.
 - **Damaged chunks** are found by a verification in PBS and uploaded again with the next backup that contains them. A damaged backup of Home Assistant cannot be repaired: its download stops early. Delete it and make a new one.
 - **The container is killed for using too much memory:** the server keeps up to 100 bytes in memory for each chunk. From about 5 million chunks, very roughly 10 TB, raise `--memory` under Extra Parameters, or `mem_limit` with Docker Compose.

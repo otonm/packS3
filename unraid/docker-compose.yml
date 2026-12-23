@@ -10,9 +10,11 @@ services:
       - /mnt/user/appdata/packs3:/config
     environment:
       PACKS3_LOG_LEVEL: info # debug to find the cause of a problem
-    user: "99:100"
+    # Gives new folders to 99:100 and then goes on as that user, without any capabilities.
+    user: "0:0"
     read_only: true
     cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 64
     mem_limit: 1g

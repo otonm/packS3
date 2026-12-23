@@ -469,7 +469,7 @@ A read-only store still serves downloads and listings.
 - **The web page has no login**, by design. Everybody in the network can read the keys and delete buckets. Two checks keep websites out:
   - It only answers when opened by IP address, a local name or a Tailscale name (`.ts.net`). This stops DNS rebinding.
   - Changes need an `Origin` that matches the host, and a JSON content type. This stops requests forged by other sites.
-- **Container:** user 99:100, read-only root filesystem, no capabilities, no privilege escalation, and limits on processes and memory.
+- **Container:** read-only root filesystem, no privilege escalation, and limits on processes and memory. The program runs as user 99:100 without capabilities. The template starts it as root with only `CHOWN`, `SETUID` and `SETGID`, because Docker creates missing folders for root. It gives `/config` and `/data` to 99:100 if they are empty and belong to root, then replaces itself by a process of that user (`PACKS3_USER`), before it opens the store or a port. Started as 99:100, it skips this.
 - **Code:** `unsafe` is forbidden in the workspace. Clippy denies panics, unchecked arithmetic, indexing and `as` conversions outside of tests.
 
 ## 12. Tests

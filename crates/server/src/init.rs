@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::Write as _;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{RealFs, Vfs, create_store};
@@ -39,6 +39,27 @@ pub(crate) fn prepare(path: &Path) -> anyhow::Result<Config> {
         tracing::info!("first start: created an empty store, add buckets on the web page");
     }
     Ok(config)
+}
+
+/// Gives the config and data folders to this user if Docker has just created them, which means that
+/// they are empty and belong to root. All others are left alone.
+pub(crate) fn hand_over(config_file: &Path, uid: u32, gid: u32) -> anyhow::Result<()> {
+    // Root without further rights may not be able to read the file. Then the folder exists already.
+    let config = Config::load(config_file).or_else(|_| Config::new())?;
+    for dir in config_file.parent().into_iter().chain([&*config.data_dir]) {
+        let is_roots = std::fs::metadata(dir).is_ok_and(|found| found.uid() == 0);
+        if is_roots && names(dir)?.is_empty() {
+            chown(dir, Some(uid), Some(gid)).with_context(|| {
+                let dir = dir.display();
+                format!("cannot give the folder {dir} to user {uid}:{gid}: the container needs the capability CHOWN")
+            })?;
+            say(&format!(
+                "{} was new and belonged to root, it now belongs to user {uid}:{gid}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whether there are neither data nor keys. Fails if only a part is there, because a disk may be

@@ -61,7 +61,14 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    // Set in the container image.
+    if let Ok(user) = std::env::var("PACKS3_USER")
+        && std::fs::metadata("/proc/self")?.uid() == 0
+    {
+        return drop_root(&command, &user);
+    }
+    match command {
         Command::Init { config } => init::run(&config::Config::load(&config)?),
         Command::Serve {
             config,
@@ -80,6 +87,30 @@ fn main() -> anyhow::Result<()> {
             admin::healthcheck(config.map_or(port, |config| config.admin_port))
         }
     }
+}
+
+/// Goes on as another user, given as `<uid>:<gid>`. Docker creates missing folders for root, so
+/// the server gives them to that user first.
+fn drop_root(command: &Command, user: &str) -> anyhow::Result<()> {
+    let ids = user.split_once(':');
+    let ids = ids.and_then(|(uid, gid)| Some((uid.parse().ok()?, gid.parse().ok()?)));
+    // Going on as root would end up here again.
+    let (uid, gid): (u32, u32) = ids.filter(|(uid, _)| *uid != 0).with_context(|| {
+        format!("PACKS3_USER must be <uid>:<gid> and not root, but is {user:?}")
+    })?;
+    if let Command::Serve { config, .. } = command {
+        init::hand_over(config, uid, gid)?;
+    }
+    let error = std::process::Command::new(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .uid(uid)
+        .gid(gid)
+        .exec();
+    Err(error).with_context(|| {
+        format!(
+            "cannot switch to user {user}: the container needs the capabilities SETUID and SETGID"
+        )
+    })
 }
 
 /// Says who needs access if a file or folder cannot be used.

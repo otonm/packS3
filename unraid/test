@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the image and starts it like Unraid does: with the options of the template and two empty
-# folders that belong to 99:100.
+# folders that belong to root, as Docker creates them.
 set -eu
 cd "$(dirname "$0")/.."
 docker=docker
@@ -8,9 +8,7 @@ docker info >/dev/null 2>&1 || docker="sudo docker"
 $docker build -q -t packs3:latest . >/dev/null
 name=packs3-test-$$
 data=$name-data config=$name-config
-helper=busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 trap '$docker rm -f $name >/dev/null 2>&1; $docker volume rm $data $config >/dev/null' EXIT
-$docker run --rm -v $data:/data -v $config:/config $helper chown 99:100 /data /config
 options=$(sed -n 's/.*<ExtraParams>\(.*\)<\/ExtraParams>.*/\1/p' unraid/packs3.xml)
 [ -n "$options" ]
 $docker run -d --name $name $options --health-interval 1s -p 127.0.0.1::9443 -p 127.0.0.1::9080 \
@@ -26,6 +24,8 @@ healthy() {
 }
 healthy
 echo "ok: the first start creates everything and is healthy"
+[ "$($docker top $name -o pid,uid,gid | awk 'NR > 1 {print $2, $3}')" = "99 100" ]
+echo "ok: runs as 99:100"
 
 web=http://$($docker port $name 9080 | head -1)
 curl -sSf "$web/" | grep -q '<title>packS3</title>'

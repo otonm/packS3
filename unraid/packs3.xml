@@ -10,7 +10,7 @@
   <WebUI>http://[IP]:[PORT:9080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/otonm/packS3/main/unraid/packs3.png</Icon>
   <Project>https://github.com/otonm/packS3</Project>
-  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 --memory=1g --stop-timeout=60 --log-opt max-size=10m --log-opt max-file=3</ExtraParams>
+  <ExtraParams>--user=0:0 --read-only --cap-drop=ALL --cap-add=CHOWN --cap-add=SETUID --cap-add=SETGID --security-opt=no-new-privileges --pids-limit=64 --memory=1g --stop-timeout=60 --log-opt max-size=10m --log-opt max-file=3</ExtraParams>
   <Config Name="Port" Target="9443" Default="9443" Mode="tcp" Description="HTTPS port for Proxmox Backup Server and Home Assistant" Type="Port" Display="always" Required="true" Mask="false">9443</Config>
   <Config Name="Web page" Target="9080" Default="9080" Mode="tcp" Description="Keys, statistics and settings. No login." Type="Port" Display="always" Required="true" Mask="false">9080</Config>
   <Config Name="Data" Target="/data" Default="/mnt/user/packs3" Mode="rw" Description="Share for the backups. Array only, without a cache pool. Must be empty at the first start." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/packs3</Config>
