@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>packS3</title>
+<link rel="icon" href="/icon.svg">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f2f2f2,#1c1b1b);--ink:light-dark(#1c1b1b,#f2f2f2);--dim:light-dark(#606060,#a8a8a8);--card:light-dark(#fff,#262525);--head:light-dark(#e6e6e6,#333131);--line:light-dark(#dedede,#3a3838);--a:light-dark(#c9450c,#ff8c2f);--bad:light-dark(#c01818,#ff7b7b)}
 *{box-sizing:border-box;min-width:0}
@@ -11,7 +12,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Clear Sans",A
 h1,h2,p,ul{margin:0;padding:0}
 ul{list-style:none}
 header{background:#1c1b1b;color:#f2f2f2;border-bottom:4px solid #ff8c2f;padding:18px max(20px,calc(50% - 570px));display:flex;justify-content:space-between;align-items:center;gap:12px}
-h1{font-size:26px}
+h1{font-size:26px;display:flex;align-items:center;gap:12px}
 main{max-width:1180px;margin:auto;padding:22px 20px 110px}
 section{background:var(--card);margin-bottom:20px;border:1px solid var(--line)}
 h2{font-size:17px;padding:11px 18px;background:var(--head)}
@@ -67,7 +68,7 @@ input[type=number]{width:110px}
 .save #error{color:#ff9b9b}
 @media(max-width:700px){.key,.field,.store{grid-template-columns:1fr}summary span{margin:0;order:3;flex-basis:100%}summary::after{margin-left:auto}}
 </style>
-<header><h1>packS3</h1><p id="status" role="status">Loading</p></header>
+<header><h1><img src="/icon.svg" alt="" width="40" height="40">packS3</h1><p id="status" role="status">Loading</p></header>
 <main hidden>
 <p class="alert" id="alert" role="alert" hidden></p>
 <section><h2>Connect</h2><div><div class="key"><label for="bucket">Bucket<small>Each has its own key</small></label><select id="bucket"></select></div><div id="keys"></div></div></section>

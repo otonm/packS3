@@ -307,6 +307,10 @@ async fn serves_the_page() {
     assert!(text.starts_with("<!DOCTYPE html>"));
     // Only what is shown on request comes with the keys.
     assert!(!text.contains(&home.printed("Secret key:")));
+    let request = Request::get("/icon.svg").header("host", "tower");
+    let (status, text) = server.web(request, "").await;
+    assert_eq!(status, 200);
+    assert!(text.starts_with("<svg"));
     let request = Request::get("/other").header("host", "tower");
     assert_eq!(server.web(request, "").await.0, 404);
 }

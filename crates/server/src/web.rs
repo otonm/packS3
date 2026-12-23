@@ -30,6 +30,7 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use tokio_rustls::rustls::server::ParsedCertificate;
 
 const PAGE: &str = include_str!("web.html");
+const ICON: &str = include_str!("icon.svg");
 const CONNECTIONS: usize = 32;
 /// Time for one request and its answer.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -120,6 +121,7 @@ impl Web {
         }
         match (request.method(), request.uri().path()) {
             (&Method::GET, "/") => answer(StatusCode::OK, "text/html; charset=utf-8", PAGE),
+            (&Method::GET, "/icon.svg") => answer(StatusCode::OK, "image/svg+xml", ICON),
             (&Method::GET, "/api/state") => {
                 // Counting takes some milliseconds if there are millions of chunks.
                 let host = host_name(request.headers());
@@ -225,7 +227,7 @@ fn answer(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Res
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     let policy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; \
-                  connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+                  connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(policy));
     response
 }

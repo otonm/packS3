@@ -1,3 +1,5 @@
+<img src="crates/server/src/icon.svg" alt="" width="96">
+
 # packS3
 
 A small S3 server for backups, made for Unraid. It stores the backups of [Proxmox Backup Server](https://pbs.proxmox.com/) (PBS) and [Home Assistant](https://www.home-assistant.io/), and supports only what these two use.
