@@ -8,7 +8,7 @@ docker info >/dev/null 2>&1 || docker="sudo docker"
 $docker build -q -t packs3:latest . >/dev/null
 name=packs3-test-$$
 data=$name-data config=$name-config
-helper=busybox:1.37
+helper=busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 trap '$docker rm -f $name >/dev/null 2>&1; $docker volume rm $data $config >/dev/null' EXIT
 $docker run --rm -v $data:/data -v $config:/config $helper chown 99:100 /data /config
 options=$(sed -n 's/.*<ExtraParams>\(.*\)<\/ExtraParams>.*/\1/p' unraid/packs3.xml)

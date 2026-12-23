@@ -1,5 +1,5 @@
 name: nightly
-# The long version of the random crash tests.
+# The long version of the random crash tests, and a search for known vulnerabilities.
 on:
   schedule:
     - cron: "41 2 * * *"
@@ -7,6 +7,14 @@ on:
 permissions:
   contents: read
 jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
   model:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -15,6 +23,6 @@ jobs:
       matrix:
         test: [matches_model, matches_model_with_faults]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - run: MODEL_CASES=200000 cargo test --locked -p store --test model -- --exact ${{ matrix.test }}
