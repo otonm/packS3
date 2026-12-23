@@ -334,10 +334,10 @@ Changes to large objects hold a lock exclusively, and other changes share it. Ch
 
 | File in `crates/server/src` | Content |
 |---|---|
-| [`main.rs`](crates/server/src/main.rs) | Command line, logging, restart |
+| [`main.rs`](crates/server/src/main.rs) | Command line, logging, switching from root to another user, restart |
 | [`serve.rs`](crates/server/src/serve.rs) | Startup, S3 connections, shutdown, background tasks |
 | [`config.rs`](crates/server/src/config.rs), [`default.toml`](crates/server/src/default.toml) | Settings and keys |
-| [`init.rs`](crates/server/src/init.rs) | First start, certificates |
+| [`init.rs`](crates/server/src/init.rs) | First start, new folders, certificates |
 | [`web.rs`](crates/server/src/web.rs), [`web.html`](crates/server/src/web.html) | Web page |
 | [`admin.rs`](crates/server/src/admin.rs) | Health and metrics |
 | [`progress.rs`](crates/server/src/progress.rs) | Disconnecting slow clients |
@@ -353,9 +353,9 @@ Changes to large objects hold a lock exclusively, and other changes share it. Ch
 
 ### Life of the process
 
-**First start.** If neither data nor keys exist, `serve` creates the store and a self-signed certificate valid for ten years. There are no buckets until the user adds them on the web page, which also creates their keys. If only one of the two exists, it creates nothing, because a disk may be missing. The same applies if the data directory contains anything else. The error says what was found and what is missing. The data directory itself is never created, for the same reason. If creating fails halfway, what was created is removed.
+**First start.** If neither data nor keys exist, `serve` creates the store and a self-signed certificate valid for ten years. There are no buckets until the user adds them on the web page, which also creates their keys. If only one of the two exists, it creates nothing, because a disk may be missing. The same applies if the data directory contains anything else. The error says what was found and what is missing. The program never creates the data directory itself, for the same reason. Docker does if it is missing, but then the keys without data stop the start. If creating fails halfway, what was created is removed.
 
-**Start.** Load settings and keys, add keys for new buckets, load the certificate, open the store, read the list of large objects, delete the data of removed buckets, then listen on three ports. Nothing listens before the store is ready.
+**Start.** If started as root in the container, give new folders to 99:100 and go on as that user, see [Security](#11-security). Load settings and keys, add keys for new buckets, load the certificate, open the store, read the list of large objects, delete the data of removed buckets, then listen on three ports. Nothing listens before the store is ready.
 
 **Stop.** On `SIGTERM` or `SIGINT`, the server accepts no more connections and gives running requests 30 seconds. Then the committer finishes its queue and seals the current segment.
 

@@ -48,12 +48,14 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 ## Use
 
 - **Settings** are changed on the web page. Saving restarts the server and interrupts running backups. Open the page by IP address, by a local name such as `tower.local`, or by its Tailscale name (`.ts.net`). Other names are refused, so that websites cannot get at the keys.
-- **Update:** pull the new image and recreate the container. Older versions have tags such as `sha-1a2b3c4`.
+- **Update:** pull the new image and recreate the container, in Unraid with "Force Update". Older versions have tags such as `sha-1a2b3c4`.
+
+  Unraid keeps the settings of an existing container when the template changes. If yours was created before December 24, 2026, edit it once: in the Advanced View, copy the Extra Parameters (`ExtraParams`) from the [template](unraid/packs3.xml), and add a variable with the key `PACKS3_LOG_LEVEL` and the value `info`. Images from before `sha-1d844e9` need `--user=99:100` there instead of `--user=0:0`, or they run as root.
 - **Remove a bucket** on the web page to delete it with all its backups and its key. This cannot be undone. Remove its datastore in PBS, or the integration in Home Assistant, too. The space comes back as described below.
 - **New key:** if a key may have leaked, press "Replace" next to it on the web page, then enter the new one in PBS or Home Assistant. The old one stops working at once.
 - **New certificate:** enter the new fingerprint in PBS and copy the new file to Home Assistant. Until then neither can connect.
 - **Free space** comes back after garbage collection in PBS, or after Home Assistant deletes a backup, and a minute without uploads. This needs 2 GiB of free space, so uploads are refused when less than 3 GiB are left. Uploads that stop halfway are removed after 24 hours.
-- **Check all data:** stop the server, then run the following. It changes nothing.
+- **Check all data:** stop the server, then run the following, with the paths of your folders. It changes nothing.
 
   ```sh
   docker run --rm -v /mnt/user/packs3:/data:ro -v /mnt/user/appdata/packs3:/config:ro \
@@ -69,8 +71,8 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 - **"the store is now read-only":** writing failed, for example because the array is full. Restores still work. Fix the cause and restart.
 - **"must be empty at the first start":** the share already contains files, which the message lists. Move them away, also hidden ones, or choose an empty share.
 - **"of an earlier installation":** only the data or only the settings and keys were found. The message says what is missing. Nothing is created in this case, so that a missing disk is not mistaken for a new installation.
-- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid. Check first that "Data" is the path of your share. New, empty folders that Docker created are given to that user by themselves. In a container from before this, set the Extra Parameters to those of the [template](unraid/packs3.xml).
-- **Something else:** set "Log level" to `debug` in the container's settings, or `PACKS3_LOG_LEVEL=debug` with Docker Compose. If the container is older than this setting, add a variable with the key `PACKS3_LOG_LEVEL`. The log then shows every request and connection error, but never secret keys. Set it back to `info` afterwards.
+- **"access denied":** the folders must belong to the user that the message names, `99:100` on Unraid. Check first that "Data" is the path of your share. Docker creates missing folders for root. The server gives them to the right user when it starts, but only if they are empty, and if the container has the Extra Parameters of the template, see "Update". Correct all others with `chown -R 99:100 <folder>`.
+- **Something else:** set "Log level" to `debug` in the container's settings, or `PACKS3_LOG_LEVEL=debug` with Docker Compose. If the setting is not there, see "Update". The log then shows every request and connection error, but never secret keys. Set it back to `info` afterwards.
 - **Damaged chunks** are found by a verification in PBS and uploaded again with the next backup that contains them. A damaged backup of Home Assistant cannot be repaired: its download stops early. Delete it and make a new one.
 - **The container is killed for using too much memory:** the server keeps up to 100 bytes in memory for each chunk. From about 5 million chunks, very roughly 10 TB, raise `--memory` under Extra Parameters, or `mem_limit` with Docker Compose.
 
