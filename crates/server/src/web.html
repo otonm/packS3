@@ -158,7 +158,9 @@ function showKeys() {
         show.textContent = hide ? "Show" : "Hide";
         show.ariaLabel = `${show.textContent} secret key`;
       };
-      buttons.append(show);
+      const replace = el("button", {type: "button", textContent: "Replace", ariaLabel: "Replace access key and secret key"});
+      replace.onclick = () => replaceKey(key);
+      buttons.append(show, replace);
     }
     const button = el("button", {type: "button", textContent: "Copy", ariaLabel: `Copy ${label.toLowerCase()}`});
     button.onclick = async () => {
@@ -301,6 +303,18 @@ async function createCertificate(event) {
     await restarted(() => state.fingerprint !== old);
   } catch (error) {
     $("cert-error").textContent = error.message || "This failed.";
+  }
+  $("create").disabled = $("submit").disabled = false;
+}
+
+async function replaceKey(old) {
+  if (!confirm(`Create a new key for ${old.bucket}?\n\nThe old key stops working, and clients cannot connect until you enter the new one there. The server restarts, which interrupts running backups and discards unsaved settings.`)) return;
+  $("create").disabled = $("submit").disabled = true;
+  try {
+    await send("/api/key", old.bucket);
+    await restarted(() => state.keys.some(key => key.bucket === old.bucket && key.secret_key !== old.secret_key));
+  } catch (error) {
+    alert(error.message || "This failed.");
   }
   $("create").disabled = $("submit").disabled = false;
 }

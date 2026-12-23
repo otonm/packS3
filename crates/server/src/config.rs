@@ -291,6 +291,13 @@ impl Credentials {
         write(path, &table.collect::<toml::Table>().to_string(), 0o600)
     }
 
+    /// Gives a bucket a new key and saves it.
+    pub(crate) fn replace(&mut self, path: &Path, bucket: String) -> anyhow::Result<()> {
+        let old = self.0.remove(&bucket);
+        ensure!(old.is_some(), "{bucket:?} has no key");
+        self.complete(path, &[bucket])
+    }
+
     /// The key of each of these buckets.
     pub(crate) fn of(&self, buckets: &[String]) -> Vec<s3api::Bucket> {
         let bucket = |name: &String| {

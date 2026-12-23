@@ -209,3 +209,14 @@ fn a_store_in_use_is_refused() {
     fs.fail_nth(OpKind::Open, 1, EIO);
     assert!(fsck(fs, &mut |_| ()).is_err());
 }
+
+/// Clients choose the keys, and the findings are printed to a terminal.
+#[test]
+fn control_characters_in_keys_are_escaped() {
+    let fs = new_store(1);
+    let mut engine = open(&fs);
+    put(&mut engine, &key("\u{1b}[2J"), b"one");
+    engine.close();
+    fs.damage(FIRST, 4096);
+    check_one_problem(&fs, 1, "b/\\u{1b}[2J");
+}

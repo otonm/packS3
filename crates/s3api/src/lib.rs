@@ -24,6 +24,8 @@ use store::{QUEUE_LEN, Store, Vfs};
 const MAX_OBJECT: u64 = 256 << 20;
 /// Largest `DeleteObjects` request, in bytes.
 const MAX_XML: usize = 2 << 20;
+/// Largest signed chunk of an upload, in bytes.
+const MAX_SIGNED_CHUNK: usize = 1 << 20;
 
 /// A bucket and the key that opens it.
 #[derive(Clone)]
@@ -57,8 +59,11 @@ pub fn service<V: Vfs>(store: Arc<Store<V>>, options: Options) -> (S3Service, Ar
     config.sig_v4_allowed_services = vec!["s3".into()];
     config.put_object_max_size = Some(MAX_OBJECT);
     config.xml_max_body_size = MAX_XML;
+    // Signed chunks are held in memory until their signature is checked, in addition to
+    // `upload_memory`.
+    config.aws_chunked_stream_max_chunk_size = MAX_SIGNED_CHUNK;
     // PBS signs headers. Other ways in are not needed. SigV2 is off by default, and the limits
-    // for forms, custom routes and chunked signatures belong to features that are not used.
+    // for forms and custom routes belong to features that are not used.
     config.allow_presigned_url = false;
     config.allow_post_signature = false;
 

@@ -1,6 +1,6 @@
 //! The web page: keys, certificate, statistics and settings. There is no login.
 
-use crate::config::{self, Config, Settings};
+use crate::config::{self, Config, Credentials, Settings};
 use crate::init::{fingerprint, replace_certificate};
 use anyhow::Context;
 use bytes::Bytes;
@@ -12,6 +12,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
+use parking_lot::Mutex;
 use s3api::Objects;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -35,18 +36,21 @@ const CONNECTIONS: usize = 32;
 /// Time for one request and its answer.
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_BODY: usize = 64 << 10;
-/// Endings of names that only exist in a local network.
-const LOCAL: [&str; 6] = [
+/// Endings of names that only exist in a local network, or in a Tailscale network. Nobody can point
+/// a name under `ts.net` at an address of their choice.
+const LOCAL: [&str; 7] = [
     ".local",
     ".lan",
     ".home",
     ".home.arpa",
     ".internal",
     ".localdomain",
+    ".ts.net",
 ];
 
 pub(crate) struct Web {
     config_file: PathBuf,
+    credentials_file: PathBuf,
     settings: Settings,
     port: u16,
     buckets: Vec<s3api::Bucket>,
@@ -56,6 +60,8 @@ pub(crate) struct Web {
     started: Instant,
     reader: Reader<RealFs>,
     objects: Arc<Objects<RealFs>>,
+    /// Held while a file is changed. Two changes at once would mix their contents.
+    changing: Mutex<()>,
     /// Tells the server to start again with new settings.
     pub(crate) restart: Notify,
 }
@@ -73,6 +79,7 @@ impl Web {
         let cert = cert.with_context(|| config.tls_cert.display().to_string())?;
         Ok(Self {
             config_file,
+            credentials_file: config.credentials_file.clone(),
             settings: Settings::of(config),
             port,
             buckets,
@@ -81,6 +88,7 @@ impl Web {
             started: Instant::now(),
             reader,
             objects,
+            changing: Mutex::new(()),
             restart: Notify::new(),
         })
     }
@@ -141,6 +149,11 @@ impl Web {
             (&Method::POST, "/api/certificate") => {
                 let (cert, key) = &self.tls;
                 let replace = |names| replace_certificate(cert, key, names);
+                self.change(request, replace).await
+            }
+            (&Method::POST, "/api/key") => {
+                let path = &self.credentials_file;
+                let replace = |bucket| Credentials::load(path)?.replace(path, bucket);
                 self.change(request, replace).await
             }
             _ => answer(StatusCode::NOT_FOUND, "text/plain", ""),
@@ -211,10 +224,14 @@ impl Web {
             Ok(wanted) => wanted,
             Err(error) => return refuse(error.to_string()),
         };
-        if let Err(error) = change(wanted) {
+        let changed = {
+            let _alone = self.changing.lock();
+            change(wanted)
+        };
+        if let Err(error) = changed {
             return refuse(format!("{error:#}"));
         }
-        tracing::info!("settings or certificate changed on the web page");
+        tracing::info!("settings, a key or the certificate changed on the web page");
         self.restart.notify_one();
         answer(StatusCode::OK, "text/plain", "")
     }

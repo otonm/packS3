@@ -49,8 +49,9 @@ If Unraid runs in a VM, set its CPU type to `host`, and never use the disk cache
 
 ## Use
 
-- **Settings** are changed on the web page. Saving restarts the server and interrupts running backups. Open the page by IP address or by a local name such as `tower.local`. Other names are refused, so that websites cannot get at the keys.
+- **Settings** are changed on the web page. Saving restarts the server and interrupts running backups. Open the page by IP address, by a local name such as `tower.local`, or by its Tailscale name (`.ts.net`). Other names are refused, so that websites cannot get at the keys.
 - **Update:** pull the new image and recreate the container. Older versions have tags such as `sha-1a2b3c4`.
+- **New key:** if a key may have leaked, press "Replace" next to it on the web page, then enter the new one in PBS or Home Assistant. The old one stops working at once.
 - **New certificate:** enter the new fingerprint in PBS and copy the new file to Home Assistant. Until then neither can connect.
 - **Free space** comes back after garbage collection in PBS, or after Home Assistant deletes a backup, and a minute without uploads. This needs 2 GiB of free space, so uploads are refused when less than 3 GiB are left. Uploads that stop halfway are removed after 24 hours.
 - **Check all data:** stop the server, then run the following. It changes nothing.

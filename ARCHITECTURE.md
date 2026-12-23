@@ -380,6 +380,7 @@ One HTML file without external resources, compiled into the program.
 | `GET /cert.pem` | The certificate |
 | `POST /api/settings` | Saves settings, then restarts |
 | `POST /api/certificate` | Creates a certificate for the given names, then restarts. The private key stays. |
+| `POST /api/key` | Gives the named bucket a new key, then restarts |
 
 Settings are checked as a whole before they are saved, so a wrong value cannot prevent the next start. Files are replaced by writing a new one, syncing and renaming it.
 
@@ -401,7 +402,7 @@ Settings are checked as a whole before they are saved, so a wrong value cannot p
 | `compaction.rate` | 40 MiB/s | yes |
 | `compaction.idle` | 60 s | yes |
 
-`buckets` can also be changed on the web page. A removed bucket keeps its data and its key, so adding it again restores access.
+`buckets` can also be changed on the web page. A removed bucket keeps its data and its key, so adding it again restores access. A key that leaked has to be replaced on the web page.
 
 ## 9. Concurrency and limits
 
@@ -417,6 +418,7 @@ Settings are checked as a whole before they are saved, so a wrong value cannot p
 - An upload reserves its size from `upload_memory` before its body is read. The reservation ends when the data is on disk.
 - A download or copy reserves its size from `download_memory` until the data is sent or stored.
 - A request larger than the budget takes all of it and runs alone. A 256 MiB object can therefore use more memory than configured.
+- Chunks with a signature of their own are checked before they count as received. Each connection can hold one of up to 1 MiB in addition; larger ones are refused.
 - Changes take one of 256 slots, one for each place in the committer's queue.
 - Connections above the limit wait in the listener's queue.
 
@@ -461,7 +463,7 @@ A read-only store still serves downloads and listings.
 - **Secrets on disk:** the server refuses to start if other users can read the keys or the private key.
 - **Logs** never contain secret keys. Messages about refused requests are limited to one per second, so nobody can fill the log.
 - **The web page has no login**, by design. Everybody in the network can read the keys. Two checks keep websites out:
-  - It only answers when opened by IP address or a local name. This stops DNS rebinding.
+  - It only answers when opened by IP address, a local name or a Tailscale name (`.ts.net`). This stops DNS rebinding.
   - Changes need an `Origin` that matches the host, and a JSON content type. This stops requests forged by other sites.
 - **Container:** user 99:100, read-only root filesystem, no capabilities, no privilege escalation, and limits on processes and memory.
 - **Code:** `unsafe` is forbidden in the workspace. Clippy denies panics, unchecked arithmetic, indexing and `as` conversions outside of tests.
@@ -492,7 +494,7 @@ MODEL_CASES=200000 cargo test -p store --test model # the long version of the ra
 
 - **Image:** the [`Dockerfile`](Dockerfile) builds a static program with musl. The final image contains nothing else.
 - **CI** ([`ci.yml`](.github/workflows/ci.yml)): runs all tests and the image test. On `main`, it publishes exactly the tested image to `ghcr.io/otonm/packs3`, tagged `latest` and `sha-<commit>`. It only runs when something changed that the tests or the image depend on.
-- **Nightly** ([`nightly.yml`](.github/workflows/nightly.yml)): runs the random crash tests with 200,000 cases.
+- **Nightly** ([`nightly.yml`](.github/workflows/nightly.yml)): runs the random crash tests with 200,000 cases, and checks the dependencies for known vulnerabilities.
 - **Unraid:** [`packs3.xml`](unraid/packs3.xml) is the template, [`docker-compose.yml`](unraid/docker-compose.yml) the alternative.
 
 ## 14. Known limits

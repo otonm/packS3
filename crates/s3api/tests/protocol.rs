@@ -781,3 +781,28 @@ async fn too_large_uploads_are_refused() {
     let request = client.request(Method::PUT, "/pbs/x", &[], &[], &Bytes::from("x"));
     assert_eq!(s.send(request).await.expect(400).code(), "EntityTooLarge");
 }
+
+/// A signed chunk is held in memory before its signature is checked, and only the announced length
+/// is reserved for it.
+#[tokio::test]
+async fn too_large_signed_chunks_are_refused() {
+    let s = Server::new();
+    let headers = [
+        ("x-amz-content-sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        ("x-amz-decoded-content-length", "1"),
+    ];
+    let start = format!("{:x};chunk-signature={}\r\n", (1 << 20) + 1, "0".repeat(64));
+    let start = Bytes::from(start);
+    let request = s
+        .client
+        .request(Method::PUT, "/pbs/x", &[], &headers, &start);
+    // The rest of the chunk never comes, so there is only a reply if nobody waits for it.
+    let (sender, receiver) = unbounded::<Bytes>();
+    sender.unbounded_send(start).unwrap();
+    let frames = receiver.map(|data| Ok::<_, io::Error>(http_body::Frame::data(data)));
+    let request = request.map(|_| Body::http_body(StreamBody::new(frames)));
+    let reply = tokio::time::timeout(Duration::from_secs(5), s.service.call(request)).await;
+    finish(reply.expect("read the chunk").unwrap())
+        .await
+        .expect(400);
+}

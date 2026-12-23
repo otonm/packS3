@@ -148,6 +148,34 @@ async fn a_removed_bucket_keeps_its_key() {
 }
 
 #[tokio::test]
+async fn a_new_key_replaces_the_old_one() {
+    let home = Home::new("");
+    let mut server = home.start();
+    let mut settings = state(&server).await["settings"].clone();
+    settings["buckets"] = json!(["pbs", "second"]);
+    assert_eq!(save(&server, &settings).await.0, 200);
+    server.wait_until_started(2);
+    let before = state(&server).await["keys"].clone();
+
+    assert_eq!(post(&server, "/api/key", &json!("other")).await.0, 400);
+    assert_eq!(state(&server).await["keys"], before);
+    assert_eq!(post(&server, "/api/key", &json!("pbs")).await.0, 200);
+    server.wait_until_started(3);
+
+    let after = state(&server).await["keys"].clone();
+    assert_ne!(after[0]["access_key"], before[0]["access_key"]);
+    assert_ne!(after[0]["secret_key"], before[0]["secret_key"]);
+    assert_eq!(after[1], before[1]);
+    assert_eq!(mode(&home.path("config/credentials.toml")), 0o600);
+    // The client still has the old key.
+    let mut connection = server.connect().await;
+    assert_eq!(connection.get(&chunk(1)).await.status, 403);
+    use_shown_keys(&mut server, "pbs").await;
+    let mut connection = server.connect().await;
+    assert_eq!(connection.get(&chunk(1)).await.status, 404);
+}
+
+#[tokio::test]
 async fn wrong_settings_change_nothing() {
     let home = Home::new("");
     let server = home.start();
@@ -266,6 +294,7 @@ async fn other_websites_are_kept_out() {
         "tower",
         "TOWER.local",
         "nas.lan",
+        "tower.tail1234.ts.net:9080",
     ] {
         let request = Request::get("/api/state").header("host", host);
         assert_eq!(server.web(request, "").await.0, 200, "{host}");
@@ -275,6 +304,8 @@ async fn other_websites_are_kept_out() {
         "evil.example.com",
         "evil.example.com:9080",
         "192.168.1.5.example.com",
+        "tower.ts.net.example.com",
+        "evilts.net",
     ] {
         for path in ["/", "/api/state"] {
             let request = Request::get(path).header("host", host);

@@ -55,7 +55,7 @@ impl S3Client {
             }
         }
         all.insert("host", &self.host);
-        all.insert("x-amz-content-sha256", &body_hash);
+        let body_hash = *all.entry("x-amz-content-sha256").or_insert(&body_hash);
         all.insert("x-amz-date", &time);
 
         let path = encode(path, true);

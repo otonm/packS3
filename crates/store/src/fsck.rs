@@ -64,7 +64,7 @@ pub fn fsck<V: Vfs>(vfs: V, report: &mut dyn FnMut(Finding)) -> Result<usize, Op
         let dead = log.dead.get(&id);
         let is_live = |record: &&Record| !dead.is_some_and(|dead| dead.contains(&record.offset));
         for record in loaded.dropped.iter().filter(is_live) {
-            let (bucket, key) = (record.key.bucket(), record.key.key());
+            let (bucket, key) = (record.key.bucket(), record.key.key().escape_debug());
             let text = format!("{bucket}/{key} in segment {id} is incomplete");
             report(Finding::Unfinished(text));
         }
@@ -77,7 +77,7 @@ pub fn fsck<V: Vfs>(vfs: V, report: &mut dyn FnMut(Finding)) -> Result<usize, Op
                 Ok((_, false)) => "damaged".to_owned(),
                 Err(error) => format!("unreadable: {error}"),
             };
-            let (bucket, key) = (record.key.bucket(), record.key.key());
+            let (bucket, key) = (record.key.bucket(), record.key.key().escape_debug());
             report(Finding::Problem(format!(
                 "{bucket}/{key} in segment {id} is {state}"
             )));
